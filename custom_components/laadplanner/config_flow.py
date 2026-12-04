@@ -16,12 +16,21 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_AUTO_BEREIK_VOL,
     CONF_AUTO_LAADSTAND,
+    CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
+    CONF_CAPACITEIT_KWH,
     CONF_HYSTERESE_MIN,
     CONF_INTERVAL_S,
+    CONF_MARGE_MIN,
     CONF_MAX_STROOM,
+    CONF_MAX_VERMOGEN_KW,
     CONF_NET_VERMOGEN,
+    CONF_NETBLOK,
+    CONF_PEBLAR_ENERGIE_TOTAAL,
+    CONF_POLL_MIN,
+    CONF_RENDEMENT_PCT,
     CONF_PEBLAR_LADEN,
     CONF_PEBLAR_LIMIETBRON,
     CONF_PEBLAR_MODUS,
@@ -33,10 +42,16 @@ from .const import (
     DOMAIN,
     MAX_STROOM,
     MIN_STROOM,
+    STANDAARD_CAPACITEIT_KWH,
     STANDAARD_ENTITEITEN,
     STANDAARD_HYSTERESE_MIN,
     STANDAARD_INTERVAL_S,
+    STANDAARD_MARGE_MIN,
     STANDAARD_MAX_STROOM,
+    STANDAARD_MAX_VERMOGEN_KW,
+    STANDAARD_NETBLOK,
+    STANDAARD_POLL_MIN,
+    STANDAARD_RENDEMENT_PCT,
 )
 
 # (rol, domein, verplicht)
@@ -52,6 +67,9 @@ ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
     (CONF_PV_VERMOGEN, "sensor", False),
     (CONF_AUTO_LAADSTAND, "sensor", False),
     (CONF_AUTO_VERBINDING, "sensor", False),
+    (CONF_PEBLAR_ENERGIE_TOTAAL, "sensor", False),
+    (CONF_AUTO_LAATST_BIJGEWERKT, "sensor", False),
+    (CONF_AUTO_BEREIK_VOL, "sensor", False),
 ]
 
 
@@ -67,8 +85,39 @@ def _entiteit_schema(standaard: dict[str, Any]) -> vol.Schema:
     return vol.Schema(velden)
 
 
+def _getal(
+    minimum: float, maximum: float, stap: float, eenheid: str, schuif: bool = False
+) -> selector.NumberSelector:
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=minimum,
+            max=maximum,
+            step=stap,
+            unit_of_measurement=eenheid,
+            mode=selector.NumberSelectorMode.SLIDER if schuif else selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
+# Opties met een kommagetal; de rest wordt als geheel getal opgeslagen.
+KOMMAGETALLEN = {CONF_MAX_VERMOGEN_KW}
+
 OPTIES_SCHEMA = vol.Schema(
     {
+        vol.Required(
+            CONF_CAPACITEIT_KWH, default=STANDAARD_CAPACITEIT_KWH
+        ): _getal(20, 150, 1, "kWh"),
+        vol.Required(
+            CONF_MAX_VERMOGEN_KW, default=STANDAARD_MAX_VERMOGEN_KW
+        ): _getal(1.4, 22, 0.1, "kW"),
+        vol.Required(
+            CONF_RENDEMENT_PCT, default=STANDAARD_RENDEMENT_PCT
+        ): _getal(75, 98, 1, "%", schuif=True),
+        vol.Required(CONF_MARGE_MIN, default=STANDAARD_MARGE_MIN): _getal(0, 180, 5, "min"),
+        vol.Required(CONF_POLL_MIN, default=STANDAARD_POLL_MIN): _getal(0, 60, 5, "min"),
+        vol.Optional(CONF_NETBLOK): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="schedule")
+        ),
         vol.Required(CONF_MAX_STROOM, default=STANDAARD_MAX_STROOM): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=MIN_STROOM,
@@ -100,6 +149,7 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Kies de entiteiten van laadpaal, netmeter, omvormer en auto."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -135,12 +185,23 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(
-                data={sleutel: int(waarde) for sleutel, waarde in user_input.items()}
-            )
+            opties: dict[str, Any] = {}
+            for sleutel, waarde in user_input.items():
+                if sleutel == CONF_NETBLOK:
+                    opties[sleutel] = waarde
+                elif sleutel in KOMMAGETALLEN:
+                    opties[sleutel] = float(waarde)
+                else:
+                    opties[sleutel] = int(waarde)
+            return self.async_create_entry(data=opties)
+
+        huidig = dict(self.config_entry.options)
+        if (
+            CONF_NETBLOK not in huidig
+            and self.hass.states.get(STANDAARD_NETBLOK) is not None
+        ):
+            huidig[CONF_NETBLOK] = STANDAARD_NETBLOK
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                OPTIES_SCHEMA, self.config_entry.options
-            ),
+            data_schema=self.add_suggested_values_to_schema(OPTIES_SCHEMA, huidig),
         )

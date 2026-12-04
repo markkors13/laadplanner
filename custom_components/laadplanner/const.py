@@ -20,6 +20,10 @@ CONF_NET_VERMOGEN = "net_vermogen"
 CONF_PV_VERMOGEN = "pv_vermogen"
 CONF_AUTO_LAADSTAND = "auto_laadstand"
 CONF_AUTO_VERBINDING = "auto_verbinding"
+# Sinds fase 2 (config entry minor version 2).
+CONF_PEBLAR_ENERGIE_TOTAAL = "peblar_energie_totaal"
+CONF_AUTO_LAATST_BIJGEWERKT = "auto_laatst_bijgewerkt"
+CONF_AUTO_BEREIK_VOL = "auto_bereik_vol"
 
 # Standaardwaarden, gecontroleerd in Home Assistant op 2026-12-04.
 STANDAARD_ENTITEITEN: dict[str, str] = {
@@ -34,16 +38,51 @@ STANDAARD_ENTITEITEN: dict[str, str] = {
     CONF_PV_VERMOGEN: "sensor.solaredge_i1_ac_power",
     CONF_AUTO_LAADSTAND: "sensor.polestar_battery_charge_level",
     CONF_AUTO_VERBINDING: "sensor.polestar_charger_connection_status",
+    CONF_PEBLAR_ENERGIE_TOTAAL: "sensor.buiten_peblar_ev_charger_lifetime_energy",
+    CONF_AUTO_LAATST_BIJGEWERKT: "sensor.polestar_last_updated_battery_data",
+    CONF_AUTO_BEREIK_VOL: "sensor.polestar_estimate_full_charge_range",
 }
+
+# Rollen die in fase 2 zijn toegevoegd; de migratie vult ze aan.
+FASE2_ENTITEITEN = (
+    CONF_PEBLAR_ENERGIE_TOTAAL,
+    CONF_AUTO_LAATST_BIJGEWERKT,
+    CONF_AUTO_BEREIK_VOL,
+)
 
 # Opties (entry.options).
 CONF_MAX_STROOM = "max_stroom"
 CONF_HYSTERESE_MIN = "hysterese_min"
 CONF_INTERVAL_S = "interval_s"
+CONF_CAPACITEIT_KWH = "capaciteit_kwh"
+CONF_MAX_VERMOGEN_KW = "max_vermogen_kw"
+CONF_RENDEMENT_PCT = "rendement_pct"
+CONF_MARGE_MIN = "marge_min"
+CONF_POLL_MIN = "poll_min"
+CONF_NETBLOK = "netblok"
 
 STANDAARD_MAX_STROOM = 16
 STANDAARD_HYSTERESE_MIN = 5
 STANDAARD_INTERVAL_S = 30
+STANDAARD_CAPACITEIT_KWH = 70
+STANDAARD_MAX_VERMOGEN_KW = 11.0
+STANDAARD_RENDEMENT_PCT = 90
+STANDAARD_MARGE_MIN = 30
+STANDAARD_POLL_MIN = 15
+STANDAARD_NETBLOK = "schedule.laadblok_net"
+
+# Doelen (opgeslagen in de Store), standaard zoals in het prototype.
+STANDAARD_WERKDAGEN_TIJD = "07:30"
+STANDAARD_WEEKEND_TIJD = "10:00"
+STANDAARD_DOEL_LAADSTAND = 65
+STANDAARD_VOORVERWARMEN_MIN = 30
+
+# Polestar-data ouder dan dit krijgt een veiligheidstoeslag.
+VEROUDERD_NA_UUR = 6
+# Zo lang blijven tellerstanden bewaard om het anker te bepalen.
+TELLER_BEWAARTIJD_UUR = 12
+
+PEBLAR_STATUS_LADEN = "charging"
 
 MIN_STROOM = 6
 MAX_STROOM = 16
@@ -59,3 +98,13 @@ ONBEREIKBAAR_MELDING_NA_S = 5 * 60
 
 MELDING_ONBEREIKBAAR = f"{DOMAIN}_peblar_onbereikbaar"
 MELDING_MODBUS = f"{DOMAIN}_modbus_actief"
+MELDING_ONHAALBAAR = f"{DOMAIN}_doel_onhaalbaar"
+
+OPSLAG_SLEUTEL = DOMAIN
+OPSLAG_VERSIE = 1
+
+SERVICE_EENMALIG_TOEVOEGEN = "eenmalig_doel_toevoegen"
+SERVICE_EENMALIG_WISSEN = "eenmalige_doelen_wissen"
+ATTR_VERTREK = "vertrek"
+ATTR_LAADSTAND = "laadstand"
+ATTR_AFSTAND_KM = "afstand_km"

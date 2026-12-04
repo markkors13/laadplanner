@@ -18,10 +18,13 @@
           "peblar_status": "Laadpaal: status (sensor)",
           "peblar_limietbron": "Laadpaal: limietbron (sensor)",
           "peblar_vermogen": "Laadpaal: laadvermogen (sensor, W)",
+          "peblar_energie_totaal": "Laadpaal: totale energie (sensor, kWh)",
           "net_vermogen": "Netmeter: vermogen (sensor, W, positief = import)",
           "pv_vermogen": "Omvormer: AC-vermogen (sensor, W)",
           "auto_laadstand": "Auto: laadstand (sensor, %)",
-          "auto_verbinding": "Auto: laadkabelstatus (sensor)"
+          "auto_verbinding": "Auto: laadkabelstatus (sensor)",
+          "auto_laatst_bijgewerkt": "Auto: tijdstip laatste accumeting (sensor)",
+          "auto_bereik_vol": "Auto: bereik bij volle accu (sensor, km)"
         }
       }
     }
@@ -31,6 +34,12 @@
       "init": {
         "title": "Laadplanner-opties",
         "data": {
+          "capaciteit_kwh": "Accucapaciteit",
+          "max_vermogen_kw": "Maximaal laadvermogen",
+          "rendement_pct": "Laadrendement",
+          "marge_min": "Marge vóór vertrek",
+          "poll_min": "Polestar verversen tijdens laden (0 = uit)",
+          "netblok": "Netblokken (schedule-helper)",
           "max_stroom": "Maximale laadstroom per fase",
           "hysterese_min": "Minimale duur van een strategie",
           "interval_s": "Update-interval"
@@ -39,14 +48,40 @@
     }
   },
   "entity": {
+    "number": {
+      "doel_werkdagen_laadstand": {
+        "name": "Doel werkdagen laadstand"
+      },
+      "doel_weekend_laadstand": {
+        "name": "Doel weekend laadstand"
+      },
+      "voorverwarmen": {
+        "name": "Voorverwarmen voor vertrek"
+      }
+    },
     "sensor": {
       "strategie": {
         "name": "Strategie",
         "state": {
           "nu_maximaal": "Nu maximaal",
+          "doel": "Doel",
+          "voorverwarmen": "Voorverwarmen",
+          "netblok": "Netblok",
           "zon": "Zon",
           "onbekend": "Onbekend"
         }
+      },
+      "volgend_vertrek": {
+        "name": "Volgend vertrek"
+      },
+      "geschatte_laadstand": {
+        "name": "Geschatte laadstand"
+      },
+      "benodigde_energie": {
+        "name": "Benodigde energie"
+      },
+      "netladen_vanaf": {
+        "name": "Netladen vanaf"
       }
     },
     "switch": {
@@ -55,7 +90,59 @@
       },
       "nu_maximaal": {
         "name": "Nu maximaal laden"
+      },
+      "doel_werkdagen_actief": {
+        "name": "Doel werkdagen actief"
+      },
+      "doel_weekend_actief": {
+        "name": "Doel weekend actief"
       }
+    },
+    "time": {
+      "doel_werkdagen_vertrek": {
+        "name": "Doel werkdagen vertrek"
+      },
+      "doel_weekend_vertrek": {
+        "name": "Doel weekend vertrek"
+      }
+    }
+  },
+  "services": {
+    "eenmalig_doel_toevoegen": {
+      "name": "Eenmalig doel toevoegen",
+      "description": "Voegt een los laaddoel toe, met een laadstand of een afstand.",
+      "fields": {
+        "vertrek": {
+          "name": "Vertrek",
+          "description": "Datum en tijd van vertrek (lokale tijd)."
+        },
+        "laadstand": {
+          "name": "Laadstand",
+          "description": "Gewenste laadstand bij vertrek. Kies dit of een afstand."
+        },
+        "afstand_km": {
+          "name": "Afstand",
+          "description": "Gewenste actieradius bij vertrek; wordt omgerekend met het bereik bij volle accu."
+        }
+      }
+    },
+    "eenmalige_doelen_wissen": {
+      "name": "Eenmalige doelen wissen",
+      "description": "Verwijdert alle eenmalige laaddoelen."
+    }
+  },
+  "exceptions": {
+    "niet_geladen": {
+      "message": "De Laadplanner is niet geladen."
+    },
+    "vertrek_verleden": {
+      "message": "Het vertrek moet in de toekomst liggen."
+    },
+    "doel_ontbreekt": {
+      "message": "Geef een laadstand of een afstand op."
+    },
+    "afstand_ongeldig": {
+      "message": "Afstand niet om te rekenen: {fout}"
     }
   }
 }

@@ -1,16 +1,17 @@
-"""Schakelaars: hoofdschakelaar en Nu maximaal laden."""
+"""Schakelaars: hoofdschakelaar, Nu maximaal laden en de doelen aan/uit."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
+from .doelen import DoelBron
 from .entity import LaadplannerEntity
 
 
@@ -21,12 +22,19 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     async_add_entities(
-        [RegelingActiefSwitch(coordinator), NuMaximaalSwitch(coordinator)]
+        [
+            RegelingActiefSwitch(coordinator),
+            NuMaximaalSwitch(coordinator),
+            DoelActiefSwitch(coordinator, DoelBron.WERKDAGEN),
+            DoelActiefSwitch(coordinator, DoelBron.WEEKEND),
+        ]
     )
 
 
 class RegelingActiefSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
     """Hoofdschakelaar. Uit = de Peblar wordt niet aangestuurd. Standaard uit."""
+
+    _domein = "switch"
 
     _attr_icon = "mdi:ev-station"
 
@@ -53,6 +61,8 @@ class RegelingActiefSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
 class NuMaximaalSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
     """Override: laden op vol vermogen tot de auto wordt losgekoppeld."""
 
+    _domein = "switch"
+
     _attr_icon = "mdi:lightning-bolt"
 
     def __init__(self, coordinator: LaadplannerCoordinator) -> None:
@@ -73,3 +83,26 @@ class NuMaximaalSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_zet_nu_maximaal(False)
+
+
+class DoelActiefSwitch(LaadplannerEntity, SwitchEntity):
+    """Doel voor werkdagen of weekend aan/uit. Waarde staat in de Store."""
+
+    _domein = "switch"
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator: LaadplannerCoordinator, bron: DoelBron) -> None:
+        super().__init__(coordinator, f"doel_{bron}_actief")
+        self._bron = bron
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.doelen[self._bron].actief
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_doel(self._bron, actief=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_doel(self._bron, actief=False)

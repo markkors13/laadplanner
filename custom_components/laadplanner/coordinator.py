@@ -1,10 +1,11 @@
-"""Coordinator: leest de bronnen, plant en stuurt de Peblar aan."""
+"""Coordinator: leest de bronnen, schat de laadstand, plant en stuurt de Peblar aan."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import datetime, time, timedelta
 import logging
+from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -12,6 +13,7 @@ from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -24,11 +26,19 @@ from .actuator import (
     gewenste_instellingen,
 )
 from .const import (
+    CONF_AUTO_BEREIK_VOL,
+    CONF_AUTO_LAADSTAND,
+    CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
+    CONF_CAPACITEIT_KWH,
     CONF_HYSTERESE_MIN,
     CONF_INTERVAL_S,
+    CONF_MARGE_MIN,
     CONF_MAX_STROOM,
+    CONF_MAX_VERMOGEN_KW,
     CONF_NET_VERMOGEN,
+    CONF_NETBLOK,
+    CONF_PEBLAR_ENERGIE_TOTAAL,
     CONF_PEBLAR_LADEN,
     CONF_PEBLAR_LIMIETBRON,
     CONF_PEBLAR_MODUS,
@@ -36,28 +46,77 @@ from .const import (
     CONF_PEBLAR_STATUS,
     CONF_PEBLAR_STROOM,
     CONF_PEBLAR_VERMOGEN,
+    CONF_POLL_MIN,
     CONF_PV_VERMOGEN,
+    CONF_RENDEMENT_PCT,
     DOMAIN,
     MELDING_MODBUS,
     MELDING_ONBEREIKBAAR,
+    MELDING_ONHAALBAAR,
     ONBEREIKBAAR_MELDING_NA_S,
+    OPSLAG_SLEUTEL,
+    OPSLAG_VERSIE,
     PEBLAR_LIMIETBRON_MODBUS,
     PEBLAR_STATUS_GEEN_AUTO,
+    PEBLAR_STATUS_LADEN,
+    STANDAARD_CAPACITEIT_KWH,
+    STANDAARD_DOEL_LAADSTAND,
     STANDAARD_HYSTERESE_MIN,
     STANDAARD_INTERVAL_S,
+    STANDAARD_MARGE_MIN,
     STANDAARD_MAX_STROOM,
+    STANDAARD_MAX_VERMOGEN_KW,
+    STANDAARD_POLL_MIN,
+    STANDAARD_RENDEMENT_PCT,
+    STANDAARD_VOORVERWARMEN_MIN,
+    STANDAARD_WEEKEND_TIJD,
+    STANDAARD_WERKDAGEN_TIJD,
+    TELLER_BEWAARTIJD_UUR,
+    VEROUDERD_NA_UUR,
+)
+from .doelen import (
+    DoelBron,
+    EenmaligDoel,
+    TerugkerendDoel,
+    Vertrek,
+    verwijder_verlopen,
+    volgend_vertrek,
 )
 from .planner import Beslissing, PlannerConfig, PlannerInput, Strategie, plan
+from .schatting import (
+    Anker,
+    TellerMeting,
+    is_verouderd,
+    schat_laadstand,
+    voeg_tellermeting_toe,
+    werk_anker_bij,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 ONGELDIG = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+# Zo lang krijgt de Peblar om een geschreven instelling als state te melden.
+WACHTTIJD_NA_SCHRIJVEN = timedelta(seconds=60)
 
 ROL_NAAR_CONF: dict[Rol, str] = {
     Rol.MODUS: CONF_PEBLAR_MODUS,
     Rol.STROOM: CONF_PEBLAR_STROOM,
     Rol.NET_DOEL: CONF_PEBLAR_NET_DOEL,
     Rol.LADEN: CONF_PEBLAR_LADEN,
+}
+
+STANDAARD_DOELEN: dict[DoelBron, TerugkerendDoel] = {
+    DoelBron.WERKDAGEN: TerugkerendDoel(
+        actief=False,
+        tijd=time.fromisoformat(STANDAARD_WERKDAGEN_TIJD),
+        laadstand=STANDAARD_DOEL_LAADSTAND,
+    ),
+    DoelBron.WEEKEND: TerugkerendDoel(
+        actief=False,
+        tijd=time.fromisoformat(STANDAARD_WEEKEND_TIJD),
+        laadstand=STANDAARD_DOEL_LAADSTAND,
+    ),
 }
 
 type LaadplannerConfigEntry = ConfigEntry[LaadplannerCoordinator]
@@ -74,10 +133,15 @@ class LaadplannerData:
     laadvermogen_w: float | None
     net_vermogen_w: float | None
     pv_vermogen_w: float | None
+    laadstand_geschat: float | None
+    laadstand_gemeten: float | None
+    laadstand_gemeten_op: datetime | None
+    laadstand_verouderd: bool
+    vertrek: Vertrek | None
 
 
 class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
-    """Eén cyclus: lezen → plannen → (alleen bij hoofdschakelaar aan) schrijven."""
+    """Eén cyclus: lezen → schatten → plannen → (alleen bij hoofdschakelaar aan) schrijven."""
 
     config_entry: LaadplannerConfigEntry
 
@@ -96,26 +160,84 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._vorige_status: str | None = None
         self._onbereikbaar_sinds: datetime | None = None
         self._melding_onbereikbaar = False
+        self._melding_onhaalbaar_voor: datetime | None = None
         self._laatst_geschreven: PeblarInstellingen | None = None
+        self._geschreven_op: datetime | None = None
+        self._laatste_poll: datetime | None = None
+        self._tellermetingen: list[TellerMeting] = []
 
-    # -- configuratie -----------------------------------------------------
+        # Opgeslagen in de Store.
+        self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
+        self.doelen: dict[DoelBron, TerugkerendDoel] = dict(STANDAARD_DOELEN)
+        self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
+        self.eenmalig: list[EenmaligDoel] = []
+        self.anker: Anker | None = None
+
+    # -- opslag -------------------------------------------------------------
+
+    async def async_laad_opslag(self) -> None:
+        """Herstel doelen en anker na een herstart."""
+        data = await self._store.async_load() or {}
+        doelen = data.get("doelen", {})
+        for bron, standaard in STANDAARD_DOELEN.items():
+            self.doelen[bron] = TerugkerendDoel.van_dict(doelen.get(bron, {}), standaard)
+        self.voorverwarmen_min = int(
+            data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
+        )
+        self.eenmalig = [
+            doel
+            for item in data.get("eenmalig", [])
+            if (doel := EenmaligDoel.van_dict(item)) is not None
+        ]
+        self.anker = Anker.van_dict(data.get("anker"))
+
+    @callback
+    def _opslag_data(self) -> dict[str, Any]:
+        return {
+            "doelen": {bron: doel.naar_dict() for bron, doel in self.doelen.items()},
+            "voorverwarmen_min": self.voorverwarmen_min,
+            "eenmalig": [doel.naar_dict() for doel in self.eenmalig],
+            "anker": None if self.anker is None else self.anker.naar_dict(),
+        }
+
+    @callback
+    def _bewaar(self) -> None:
+        self._store.async_delay_save(self._opslag_data, 5)
+
+    # -- configuratie -------------------------------------------------------
 
     def _entiteit(self, conf: str) -> str | None:
         return self.config_entry.data.get(conf)
 
+    def _optie(self, sleutel: str, standaard: Any) -> Any:
+        return self.config_entry.options.get(sleutel, standaard)
+
     @property
     def _max_stroom(self) -> float:
-        return float(self.config_entry.options.get(CONF_MAX_STROOM, STANDAARD_MAX_STROOM))
+        return float(self._optie(CONF_MAX_STROOM, STANDAARD_MAX_STROOM))
 
     @property
+    def capaciteit_kwh(self) -> float:
+        return float(self._optie(CONF_CAPACITEIT_KWH, STANDAARD_CAPACITEIT_KWH))
+
+    @property
+    def rendement(self) -> float:
+        return float(self._optie(CONF_RENDEMENT_PCT, STANDAARD_RENDEMENT_PCT)) / 100
+
     def _planner_config(self) -> PlannerConfig:
-        minuten = self.config_entry.options.get(CONF_HYSTERESE_MIN, STANDAARD_HYSTERESE_MIN)
-        return PlannerConfig(hysterese=timedelta(minutes=minuten))
+        return PlannerConfig(
+            hysterese=timedelta(minutes=self._optie(CONF_HYSTERESE_MIN, STANDAARD_HYSTERESE_MIN)),
+            capaciteit_kwh=self.capaciteit_kwh,
+            max_vermogen_kw=float(self._optie(CONF_MAX_VERMOGEN_KW, STANDAARD_MAX_VERMOGEN_KW)),
+            rendement=self.rendement,
+            marge=timedelta(minutes=self._optie(CONF_MARGE_MIN, STANDAARD_MARGE_MIN)),
+            voorverwarmen=timedelta(minutes=self.voorverwarmen_min),
+        )
 
-    # -- lezen ------------------------------------------------------------
+    # -- lezen --------------------------------------------------------------
 
-    def _state(self, conf: str) -> str | None:
-        entity_id = self._entiteit(conf)
+    def _state(self, conf: str | None = None, *, entity_id: str | None = None) -> str | None:
+        entity_id = entity_id or (self._entiteit(conf) if conf else None)
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)
@@ -141,16 +263,41 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             laden_aan=None if laden is None else laden == STATE_ON,
         )
 
-    # -- listeners --------------------------------------------------------
+    def _meting(self) -> tuple[float | None, datetime | None]:
+        """Laatste echte laadstand van de auto en het tijdstip ervan."""
+        laadstand = self._getal(CONF_AUTO_LAADSTAND)
+        if laadstand is None:
+            return None, None
+        tijd = None
+        if (tekst := self._state(CONF_AUTO_LAATST_BIJGEWERKT)) is not None:
+            tijd = dt_util.parse_datetime(tekst)
+        if tijd is None and (entity_id := self._entiteit(CONF_AUTO_LAADSTAND)):
+            if (state := self.hass.states.get(entity_id)) is not None:
+                tijd = state.last_changed
+        if tijd is not None and tijd.tzinfo is None:
+            tijd = tijd.replace(tzinfo=dt_util.UTC)
+        return laadstand, tijd
+
+    def bereik_vol_km(self) -> float | None:
+        """Geschat bereik met volle accu, voor doelen in km."""
+        return self._getal(CONF_AUTO_BEREIK_VOL)
+
+    def _netblok_actief(self) -> bool:
+        entity_id = self._optie(CONF_NETBLOK, None)
+        return bool(entity_id) and self._state(entity_id=entity_id) == STATE_ON
+
+    # -- listeners ----------------------------------------------------------
 
     @callback
     def async_start_listeners(self) -> None:
-        """Herbereken direct bij statuswijziging van laadpaal of auto."""
+        """Herbereken direct bij statuswijziging van laadpaal, auto of netblok."""
         entiteiten = [
             entity_id
-            for conf in (CONF_PEBLAR_STATUS, CONF_AUTO_VERBINDING)
+            for conf in (CONF_PEBLAR_STATUS, CONF_AUTO_VERBINDING, CONF_AUTO_LAADSTAND)
             if (entity_id := self._entiteit(conf))
         ]
+        if netblok := self._optie(CONF_NETBLOK, None):
+            entiteiten.append(netblok)
         if not entiteiten:
             return
 
@@ -162,7 +309,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             async_track_state_change_event(self.hass, entiteiten, _gewijzigd)
         )
 
-    # -- schakelaars ------------------------------------------------------
+    # -- bediening ----------------------------------------------------------
 
     async def async_zet_regeling(self, aan: bool) -> None:
         """Hoofdschakelaar."""
@@ -189,7 +336,42 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.nu_maximaal = aan
         await self.async_refresh()
 
-    # -- cyclus -----------------------------------------------------------
+    async def async_zet_doel(
+        self,
+        bron: DoelBron,
+        *,
+        actief: bool | None = None,
+        tijd: time | None = None,
+        laadstand: int | None = None,
+    ) -> None:
+        """Wijzig het doel voor werkdagen of weekend."""
+        doel = self.doelen[bron]
+        if actief is not None:
+            doel = replace(doel, actief=actief)
+        if tijd is not None:
+            doel = replace(doel, tijd=tijd.replace(second=0, microsecond=0))
+        if laadstand is not None:
+            doel = replace(doel, laadstand=int(laadstand))
+        self.doelen[bron] = doel
+        self._bewaar()
+        await self.async_refresh()
+
+    async def async_zet_voorverwarmen(self, minuten: int) -> None:
+        self.voorverwarmen_min = int(minuten)
+        self._bewaar()
+        await self.async_refresh()
+
+    async def async_voeg_eenmalig_toe(self, doel: EenmaligDoel) -> None:
+        self.eenmalig = verwijder_verlopen(dt_util.now(), [*self.eenmalig, doel])
+        self._bewaar()
+        await self.async_refresh()
+
+    async def async_wis_eenmalig(self) -> None:
+        self.eenmalig = []
+        self._bewaar()
+        await self.async_refresh()
+
+    # -- cyclus -------------------------------------------------------------
 
     def _bijwerken_bereikbaarheid(self, beschikbaar: bool, nu: datetime) -> None:
         if beschikbaar:
@@ -213,6 +395,86 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             )
             self._melding_onbereikbaar = True
 
+    def _bijwerken_schatting(
+        self, nu: datetime, aangesloten: bool
+    ) -> tuple[float | None, float | None, datetime | None, bool]:
+        """Werk tellerstanden en anker bij; geef schatting, meting, tijd, verouderd."""
+        teller = self._getal(CONF_PEBLAR_ENERGIE_TOTAAL)
+        if teller is not None:
+            self._tellermetingen = voeg_tellermeting_toe(
+                self._tellermetingen,
+                TellerMeting(nu, teller),
+                timedelta(hours=TELLER_BEWAARTIJD_UUR),
+            )
+        gemeten, gemeten_op = self._meting()
+        anker = werk_anker_bij(self.anker, gemeten, gemeten_op, self._tellermetingen, teller)
+        if anker != self.anker:
+            _LOGGER.debug("Nieuw anker: %s", anker)
+            self.anker = anker
+            self._bewaar()
+        geschat = schat_laadstand(
+            self.anker, teller, aangesloten, self.rendement, self.capaciteit_kwh
+        )
+        verouderd = is_verouderd(
+            None if self.anker is None else self.anker.tijd,
+            nu,
+            timedelta(hours=VEROUDERD_NA_UUR),
+        )
+        return geschat, gemeten, gemeten_op, verouderd
+
+    async def _async_poll_auto(self, nu: datetime, status: str | None) -> None:
+        """Ververs de Polestar-sensoren tijdens het laden, nooit daarbuiten."""
+        minuten = int(self._optie(CONF_POLL_MIN, STANDAARD_POLL_MIN))
+        if minuten <= 0 or status != PEBLAR_STATUS_LADEN:
+            return
+        if self._laatste_poll is not None and nu - self._laatste_poll < timedelta(minutes=minuten):
+            return
+        entiteiten = [
+            entity_id
+            for conf in (CONF_AUTO_LAADSTAND, CONF_AUTO_LAATST_BIJGEWERKT)
+            if (entity_id := self._entiteit(conf))
+        ]
+        if not entiteiten:
+            return
+        self._laatste_poll = nu
+        try:
+            await self.hass.services.async_call(
+                "homeassistant",
+                "update_entity",
+                {"entity_id": entiteiten},
+                blocking=False,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Polestar-sensoren verversen mislukt: %s", err)
+
+    def _bijwerken_melding_onhaalbaar(self, beslissing: Beslissing, aangesloten: bool) -> None:
+        plan_ = beslissing.doelplan
+        onhaalbaar = (
+            self.regeling_actief
+            and aangesloten
+            and beslissing.strategie is Strategie.DOEL
+            and plan_ is not None
+            and not plan_.haalbaar
+        )
+        if not onhaalbaar:
+            if self._melding_onhaalbaar_voor is not None:
+                persistent_notification.async_dismiss(self.hass, MELDING_ONHAALBAAR)
+                self._melding_onhaalbaar_voor = None
+            return
+        assert plan_ is not None
+        if self._melding_onhaalbaar_voor == plan_.vertrek.tijd:
+            return
+        persistent_notification.async_create(
+            self.hass,
+            f"Het doel van {plan_.vertrek.laadstand}% om "
+            f"{plan_.vertrek.tijd.strftime('%H:%M')} is niet meer haalbaar. "
+            f"Verwachte laadstand bij vertrek: {plan_.verwachte_laadstand:.0f}%. "
+            "De auto laadt nu op vol vermogen.",
+            title="Laadplanner",
+            notification_id=MELDING_ONHAALBAAR,
+        )
+        self._melding_onhaalbaar_voor = plan_.vertrek.tijd
+
     async def _async_update_data(self) -> LaadplannerData:
         nu = dt_util.now()
         status = self._state(CONF_PEBLAR_STATUS)
@@ -229,17 +491,36 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.nu_maximaal = False
         if status is not None:
             self._vorige_status = status
-
         aangesloten = status is not None and status != PEBLAR_STATUS_GEEN_AUTO
+
+        # Verlopen eenmalige doelen opruimen.
+        actueel = verwijder_verlopen(nu, self.eenmalig)
+        if actueel != self.eenmalig:
+            self.eenmalig = actueel
+            self._bewaar()
+
+        geschat, gemeten, gemeten_op, verouderd = self._bijwerken_schatting(nu, aangesloten)
+        vertrek = volgend_vertrek(
+            nu,
+            self.doelen[DoelBron.WERKDAGEN],
+            self.doelen[DoelBron.WEEKEND],
+            self.eenmalig,
+            dt_util.get_default_time_zone(),
+        )
+
         beslissing = plan(
             PlannerInput(
                 nu=nu,
                 laadpaal_beschikbaar=beschikbaar,
                 auto_aangesloten=aangesloten,
                 nu_maximaal=self.nu_maximaal,
+                laadstand=geschat,
+                laadstand_verouderd=verouderd,
+                vertrek=vertrek,
+                netblok_actief=self._netblok_actief(),
             ),
             self._vorige,
-            self._planner_config,
+            self._planner_config(),
         )
         if self._vorige is None or beslissing.strategie != self._vorige.strategie:
             _LOGGER.info("Strategie: %s (%s)", beslissing.strategie, beslissing.reden)
@@ -249,6 +530,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             await self._async_aansturen(beslissing.strategie)
         else:
             self._laatst_geschreven = None
+        self._bijwerken_melding_onhaalbaar(beslissing, aangesloten)
+        await self._async_poll_auto(nu, status)
 
         return LaadplannerData(
             beslissing=beslissing,
@@ -258,6 +541,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             laadvermogen_w=self._getal(CONF_PEBLAR_VERMOGEN),
             net_vermogen_w=self._getal(CONF_NET_VERMOGEN),
             pv_vermogen_w=self._getal(CONF_PV_VERMOGEN),
+            laadstand_geschat=None if geschat is None else round(geschat, 1),
+            laadstand_gemeten=gemeten,
+            laadstand_gemeten_op=gemeten_op,
+            laadstand_verouderd=verouderd,
+            vertrek=vertrek,
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:
@@ -268,6 +556,14 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         if not aanroepen:
             self._laatst_geschreven = gewenst
             return
+        nu = dt_util.utcnow()
+        if (
+            self._laatst_geschreven == gewenst
+            and self._geschreven_op is not None
+            and nu - self._geschreven_op < WACHTTIJD_NA_SCHRIJVEN
+        ):
+            # De Peblar meldt zijn nieuwe stand met vertraging; niet dubbel schrijven.
+            return
         if self._laatst_geschreven == gewenst:
             _LOGGER.warning(
                 "Peblar-instellingen zijn buiten de Laadplanner om gewijzigd; "
@@ -277,6 +573,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         for aanroep in aanroepen:
             await self._async_uitvoeren(aanroep)
         self._laatst_geschreven = gewenst
+        self._geschreven_op = nu
 
     async def _async_uitvoeren(self, aanroep: Aanroep) -> None:
         entity_id = self._entiteit(ROL_NAAR_CONF[aanroep.rol])

@@ -1,8 +1,17 @@
 """Planner: kiest per cyclus precies één laadstrategie.
 
 Pure Python zonder afhankelijkheid van Home Assistant, zodat alles
-unit-testbaar is. Fase 1 kent de strategieën Nu maximaal en Zon; Doel,
-Voorverwarmen en Netblok volgen in fase 2.
+unit-testbaar is. De eerste regel die geldt wint:
+
+1. Onbekend      laadpaal niet bereikbaar (niets aansturen)
+2. Nu maximaal   schakelaar aan
+3. Doel          doel anders niet op tijd haalbaar
+4. Voorverwarmen binnen het venster vóór vertrek
+5. Netblok       binnen een netblok, en alleen als het doel energie nodig heeft
+6. Zon           alle andere gevallen
+
+Alle tijdrekening gebeurt in UTC; vertrektijden komen als lokale,
+timezone-aware tijden binnen.
 """
 
 from __future__ import annotations
@@ -11,11 +20,16 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from .doelen import Vertrek
+
 
 class Strategie(StrEnum):
     """Laadstrategie. De waarde is de state van de strategie-sensor."""
 
     NU_MAXIMAAL = "nu_maximaal"
+    DOEL = "doel"
+    VOORVERWARMEN = "voorverwarmen"
+    NETBLOK = "netblok"
     ZON = "zon"
     ONBEKEND = "onbekend"
 
@@ -23,6 +37,9 @@ class Strategie(StrEnum):
 # Strategieën die de gebruiker zelf aan- of uitzet. Een wissel van of naar
 # zo'n strategie gaat direct, zonder hysterese.
 HANDMATIGE_STRATEGIEEN: frozenset[Strategie] = frozenset({Strategie.NU_MAXIMAAL})
+
+# Laadstanden die minder dan dit onder het doel liggen gelden als gehaald.
+LAADSTAND_TOLERANTIE = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +50,10 @@ class PlannerInput:
     laadpaal_beschikbaar: bool
     auto_aangesloten: bool
     nu_maximaal: bool
+    laadstand: float | None = None
+    laadstand_verouderd: bool = False
+    vertrek: Vertrek | None = None
+    netblok_actief: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +61,23 @@ class PlannerConfig:
     """Instellingen van de planner."""
 
     hysterese: timedelta = timedelta(minutes=5)
+    capaciteit_kwh: float = 70.0
+    max_vermogen_kw: float = 11.0
+    rendement: float = 0.90
+    marge: timedelta = timedelta(minutes=30)
+    voorverwarmen: timedelta = timedelta(minutes=30)
+    verouderd_toeslag: float = 0.10
+
+
+@dataclass(frozen=True, slots=True)
+class Doelplan:
+    """Berekening voor het eerstvolgende vertrek."""
+
+    vertrek: Vertrek
+    benodigde_energie_kwh: float
+    laatste_start: datetime | None
+    verwachte_laadstand: float
+    haalbaar: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,22 +87,109 @@ class Beslissing:
     strategie: Strategie
     reden: str
     sinds: datetime
+    doelplan: Doelplan | None = None
 
 
-def _controleer_tijd(moment: datetime) -> None:
+def _utc(moment: datetime) -> datetime:
     if moment.tzinfo is None or moment.utcoffset() is None:
         raise ValueError("Tijden moeten timezone-aware zijn")
+    return moment.astimezone(UTC)
 
 
-def _kandidaat(invoer: PlannerInput) -> tuple[Strategie, str]:
+def _klok(moment: datetime, referentie: datetime) -> str:
+    """HH:MM in de tijdzone van `referentie` (de lokale vertrektijd)."""
+    return moment.astimezone(referentie.tzinfo).strftime("%H:%M")
+
+
+def bereken_doelplan(
+    nu: datetime,
+    vertrek: Vertrek,
+    laadstand: float | None,
+    verouderd: bool,
+    config: PlannerConfig,
+) -> Doelplan:
+    """Benodigde energie (netzijde), laatste starttijd en verwachte laadstand.
+
+    E_nodig = max(doel − nu, 0) / 100 × C / η, plus een toeslag als de
+    meting verouderd is. Onbekende laadstand telt als 0 %.
+    Zonne-energie tot vertrek telt in deze fase nog als 0.
+    """
+    huidig = 0.0 if laadstand is None else laadstand
+    tekort = max(vertrek.laadstand - huidig, 0.0)
+    energie = tekort / 100 * config.capaciteit_kwh / config.rendement
+    if verouderd and laadstand is not None:
+        energie *= 1 + config.verouderd_toeslag
+
+    laatste_start: datetime | None = None
+    if energie > 0:
+        laadduur = timedelta(hours=energie / config.max_vermogen_kw)
+        laatste_start = (_utc(vertrek.tijd) - laadduur - config.marge).astimezone(
+            vertrek.tijd.tzinfo
+        )
+
+    resterend_uur = max((_utc(vertrek.tijd) - _utc(nu)).total_seconds(), 0) / 3600
+    bij_te_laden = resterend_uur * config.max_vermogen_kw * config.rendement
+    verwacht = min(100.0, huidig + bij_te_laden / config.capaciteit_kwh * 100)
+    return Doelplan(
+        vertrek=vertrek,
+        benodigde_energie_kwh=round(energie, 3),
+        laatste_start=laatste_start,
+        verwachte_laadstand=round(verwacht, 1),
+        haalbaar=verwacht >= vertrek.laadstand - LAADSTAND_TOLERANTIE,
+    )
+
+
+def _kandidaat(
+    invoer: PlannerInput, doelplan: Doelplan | None, config: PlannerConfig
+) -> tuple[Strategie, str]:
     """Voorrangsregels: de eerste regel die geldt wint."""
     if not invoer.laadpaal_beschikbaar:
         return Strategie.ONBEKEND, "Laadpaal niet bereikbaar"
+
     if invoer.nu_maximaal:
         if invoer.auto_aangesloten:
             return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan"
         return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan; wacht op de auto"
+
+    nu = _utc(invoer.nu)
+    if doelplan is not None:
+        vertrek = doelplan.vertrek
+        doel = f"{vertrek.laadstand}% om {_klok(vertrek.tijd, vertrek.tijd)}"
+
+        if doelplan.laatste_start is not None and nu >= _utc(doelplan.laatste_start):
+            if not doelplan.haalbaar:
+                return (
+                    Strategie.DOEL,
+                    f"Doel {doel} niet haalbaar; verwacht "
+                    f"{doelplan.verwachte_laadstand:.0f}% bij vertrek",
+                )
+            return (
+                Strategie.DOEL,
+                f"Doel {doel}: netladen sinds "
+                f"{_klok(doelplan.laatste_start, vertrek.tijd)}",
+            )
+
+        if config.voorverwarmen > timedelta(0):
+            venster_start = _utc(vertrek.tijd) - config.voorverwarmen
+            if venster_start <= nu < _utc(vertrek.tijd):
+                return (
+                    Strategie.VOORVERWARMEN,
+                    f"Voorverwarmen voor vertrek om {_klok(vertrek.tijd, vertrek.tijd)}",
+                )
+
+        if invoer.netblok_actief and doelplan.benodigde_energie_kwh > 0:
+            return (
+                Strategie.NETBLOK,
+                f"Netblok: {doelplan.benodigde_energie_kwh:.1f} kWh nodig voor doel {doel}",
+            )
+
     if invoer.auto_aangesloten:
+        if doelplan is not None and doelplan.laatste_start is not None:
+            return (
+                Strategie.ZON,
+                "Laden op zonne-overschot; netladen vanaf "
+                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd)}",
+            )
         return Strategie.ZON, "Laden op zonne-overschot"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"
 
@@ -81,7 +206,7 @@ def pas_hysterese_toe(
     Geen hysterese bij: de eerste beslissing, een wissel van of naar
     Onbekend, en een wissel van of naar een handmatige strategie.
     De verstreken tijd wordt in UTC berekend, zodat een zomertijdwissel
-    geen verschil maakt.
+    geen verschil maakt. Het doelplan is altijd dat van de kandidaat.
     """
     if vorige is None:
         return kandidaat
@@ -91,7 +216,7 @@ def pas_hysterese_toe(
     if kandidaat.strategie in vrij or vorige.strategie in vrij:
         return kandidaat
 
-    verstreken = nu.astimezone(UTC) - vorige.sinds.astimezone(UTC)
+    verstreken = _utc(nu) - _utc(vorige.sinds)
     if verstreken >= hysterese:
         return kandidaat
     rest = int((hysterese - verstreken).total_seconds())
@@ -101,6 +226,7 @@ def pas_hysterese_toe(
             f"Hysterese: {vorige.strategie.value} blijft nog {rest} s staan "
             f"(daarna {kandidaat.strategie.value})"
         ),
+        doelplan=kandidaat.doelplan,
     )
 
 
@@ -111,10 +237,22 @@ def plan(
 ) -> Beslissing:
     """Kies de strategie voor dit moment."""
     config = config or PlannerConfig()
-    _controleer_tijd(invoer.nu)
+    _utc(invoer.nu)
     if vorige is not None:
-        _controleer_tijd(vorige.sinds)
+        _utc(vorige.sinds)
 
-    strategie, reden = _kandidaat(invoer)
-    kandidaat = Beslissing(strategie=strategie, reden=reden, sinds=invoer.nu)
+    doelplan = None
+    if invoer.vertrek is not None:
+        doelplan = bereken_doelplan(
+            invoer.nu,
+            invoer.vertrek,
+            invoer.laadstand,
+            invoer.laadstand_verouderd,
+            config,
+        )
+
+    strategie, reden = _kandidaat(invoer, doelplan, config)
+    kandidaat = Beslissing(
+        strategie=strategie, reden=reden, sinds=invoer.nu, doelplan=doelplan
+    )
     return pas_hysterese_toe(kandidaat, vorige, invoer.nu, config.hysterese)

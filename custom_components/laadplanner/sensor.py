@@ -1,16 +1,124 @@
-"""Sensor: de gekozen laadstrategie met reden."""
+"""Sensoren: strategie, volgend vertrek, laadstand-schatting en doelplan."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
+from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator, LaadplannerData
 from .entity import LaadplannerEntity
 from .planner import Strategie
+
+
+@dataclass(frozen=True, kw_only=True)
+class LaadplannerSensorDescription(SensorEntityDescription):
+    """Sensor die zijn waarde en attributen uit LaadplannerData haalt."""
+
+    waarde: Callable[[LaadplannerData], Any]
+    attributen: Callable[[LaadplannerData], dict[str, Any]] | None = None
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
+
+
+def _strategie_attributen(data: LaadplannerData) -> dict[str, Any]:
+    return {
+        "reden": data.beslissing.reden,
+        "sinds": _iso(data.beslissing.sinds),
+        "regeling_actief": data.regeling_actief,
+        "laadpaal_status": data.laadpaal_status,
+        "auto_aangesloten": data.auto_aangesloten,
+    }
+
+
+def _vertrek_attributen(data: LaadplannerData) -> dict[str, Any]:
+    if data.vertrek is None:
+        return {}
+    plan_ = data.beslissing.doelplan
+    return {
+        "laadstand": data.vertrek.laadstand,
+        "bron": data.vertrek.bron.value,
+        "afstand_km": data.vertrek.afstand_km,
+        "verwachte_laadstand": None if plan_ is None else plan_.verwachte_laadstand,
+        "haalbaar": None if plan_ is None else plan_.haalbaar,
+    }
+
+
+def _laadstand_attributen(data: LaadplannerData) -> dict[str, Any]:
+    return {
+        "gemeten": data.laadstand_gemeten,
+        "gemeten_op": _iso(data.laadstand_gemeten_op),
+        "verouderd": data.laadstand_verouderd,
+    }
+
+
+def _benodigde_energie(data: LaadplannerData) -> float | None:
+    plan_ = data.beslissing.doelplan
+    return None if plan_ is None else plan_.benodigde_energie_kwh
+
+
+def _netladen_vanaf(data: LaadplannerData) -> datetime | None:
+    plan_ = data.beslissing.doelplan
+    return None if plan_ is None else plan_.laatste_start
+
+
+SENSOREN: tuple[LaadplannerSensorDescription, ...] = (
+    LaadplannerSensorDescription(
+        key="strategie",
+        translation_key="strategie",
+        device_class=SensorDeviceClass.ENUM,
+        options=[strategie.value for strategie in Strategie],
+        icon="mdi:strategy",
+        waarde=lambda data: data.beslissing.strategie.value,
+        attributen=_strategie_attributen,
+    ),
+    LaadplannerSensorDescription(
+        key="volgend_vertrek",
+        translation_key="volgend_vertrek",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:car-clock",
+        waarde=lambda data: None if data.vertrek is None else data.vertrek.tijd,
+        attributen=_vertrek_attributen,
+    ),
+    LaadplannerSensorDescription(
+        key="geschatte_laadstand",
+        translation_key="geschatte_laadstand",
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=0,
+        waarde=lambda data: data.laadstand_geschat,
+        attributen=_laadstand_attributen,
+    ),
+    LaadplannerSensorDescription(
+        key="benodigde_energie",
+        translation_key="benodigde_energie",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        icon="mdi:battery-arrow-up",
+        waarde=_benodigde_energie,
+    ),
+    LaadplannerSensorDescription(
+        key="netladen_vanaf",
+        translation_key="netladen_vanaf",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:transmission-tower-import",
+        waarde=_netladen_vanaf,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -18,34 +126,33 @@ async def async_setup_entry(
     entry: LaadplannerConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([StrategieSensor(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    async_add_entities(LaadplannerSensor(coordinator, beschrijving) for beschrijving in SENSOREN)
 
 
-class StrategieSensor(LaadplannerEntity, SensorEntity):
-    """Huidige strategie; reden en sinds als attributen."""
+class LaadplannerSensor(LaadplannerEntity, SensorEntity):
+    """Generieke sensor op basis van een beschrijving."""
 
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [strategie.value for strategie in Strategie]
-    _attr_icon = "mdi:strategy"
+    _domein = "sensor"
 
-    def __init__(self, coordinator: LaadplannerCoordinator) -> None:
-        super().__init__(coordinator, "strategie")
+    entity_description: LaadplannerSensorDescription
+
+    def __init__(
+        self,
+        coordinator: LaadplannerCoordinator,
+        beschrijving: LaadplannerSensorDescription,
+    ) -> None:
+        super().__init__(coordinator, beschrijving.key)
+        self.entity_description = beschrijving
 
     @property
-    def native_value(self) -> str | None:
+    def native_value(self) -> Any:
         if self.coordinator.data is None:
             return None
-        return self.coordinator.data.beslissing.strategie.value
+        return self.entity_description.waarde(self.coordinator.data)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        data = self.coordinator.data
-        if data is None:
+        if self.coordinator.data is None or self.entity_description.attributen is None:
             return None
-        return {
-            "reden": data.beslissing.reden,
-            "sinds": data.beslissing.sinds.isoformat(),
-            "regeling_actief": data.regeling_actief,
-            "laadpaal_status": data.laadpaal_status,
-            "auto_aangesloten": data.auto_aangesloten,
-        }
+        return self.entity_description.attributen(self.coordinator.data)

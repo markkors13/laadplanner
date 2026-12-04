@@ -18,10 +18,13 @@
           "peblar_status": "Charger: state (sensor)",
           "peblar_limietbron": "Charger: limit source (sensor)",
           "peblar_vermogen": "Charger: charging power (sensor, W)",
+          "peblar_energie_totaal": "Charger: lifetime energy (sensor, kWh)",
           "net_vermogen": "Grid meter: power (sensor, W, positive = import)",
           "pv_vermogen": "Inverter: AC power (sensor, W)",
           "auto_laadstand": "Car: state of charge (sensor, %)",
-          "auto_verbinding": "Car: charging cable status (sensor)"
+          "auto_verbinding": "Car: charging cable status (sensor)",
+          "auto_laatst_bijgewerkt": "Car: time of last battery reading (sensor)",
+          "auto_bereik_vol": "Car: range at full battery (sensor, km)"
         }
       }
     }
@@ -31,6 +34,12 @@
       "init": {
         "title": "Laadplanner options",
         "data": {
+          "capaciteit_kwh": "Battery capacity",
+          "max_vermogen_kw": "Maximum charging power",
+          "rendement_pct": "Charging efficiency",
+          "marge_min": "Margin before departure",
+          "poll_min": "Refresh Polestar while charging (0 = off)",
+          "netblok": "Grid blocks (schedule helper)",
           "max_stroom": "Maximum charging current per phase",
           "hysterese_min": "Minimum duration of a strategy",
           "interval_s": "Update interval"
@@ -39,14 +48,40 @@
     }
   },
   "entity": {
+    "number": {
+      "doel_werkdagen_laadstand": {
+        "name": "Weekday target charge"
+      },
+      "doel_weekend_laadstand": {
+        "name": "Weekend target charge"
+      },
+      "voorverwarmen": {
+        "name": "Precondition before departure"
+      }
+    },
     "sensor": {
       "strategie": {
         "name": "Strategy",
         "state": {
           "nu_maximaal": "Charge now at maximum",
+          "doel": "Target",
+          "voorverwarmen": "Preconditioning",
+          "netblok": "Grid block",
           "zon": "Solar",
           "onbekend": "Unknown"
         }
+      },
+      "volgend_vertrek": {
+        "name": "Next departure"
+      },
+      "geschatte_laadstand": {
+        "name": "Estimated state of charge"
+      },
+      "benodigde_energie": {
+        "name": "Required energy"
+      },
+      "netladen_vanaf": {
+        "name": "Grid charging from"
       }
     },
     "switch": {
@@ -55,7 +90,59 @@
       },
       "nu_maximaal": {
         "name": "Charge now at maximum"
+      },
+      "doel_werkdagen_actief": {
+        "name": "Weekday target active"
+      },
+      "doel_weekend_actief": {
+        "name": "Weekend target active"
       }
+    },
+    "time": {
+      "doel_werkdagen_vertrek": {
+        "name": "Weekday departure"
+      },
+      "doel_weekend_vertrek": {
+        "name": "Weekend departure"
+      }
+    }
+  },
+  "services": {
+    "eenmalig_doel_toevoegen": {
+      "name": "Add one-off target",
+      "description": "Adds a one-off charging target, as a state of charge or a distance.",
+      "fields": {
+        "vertrek": {
+          "name": "Departure",
+          "description": "Date and time of departure (local time)."
+        },
+        "laadstand": {
+          "name": "State of charge",
+          "description": "Desired state of charge at departure. Use this or a distance."
+        },
+        "afstand_km": {
+          "name": "Distance",
+          "description": "Desired range at departure; converted using the range at full battery."
+        }
+      }
+    },
+    "eenmalige_doelen_wissen": {
+      "name": "Clear one-off targets",
+      "description": "Removes all one-off charging targets."
+    }
+  },
+  "exceptions": {
+    "niet_geladen": {
+      "message": "Laadplanner is not loaded."
+    },
+    "vertrek_verleden": {
+      "message": "The departure must be in the future."
+    },
+    "doel_ontbreekt": {
+      "message": "Provide a state of charge or a distance."
+    },
+    "afstand_ongeldig": {
+      "message": "Cannot convert distance: {fout}"
     }
   }
 }

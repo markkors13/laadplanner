@@ -17,6 +17,16 @@ from .planner import Strategie
 # Getallen die minder dan dit verschillen gelden als gelijk.
 TOLERANTIE = 0.5
 
+# Strategieën die met vol vermogen van het net laden (Peblar `default`).
+NETLADEN: frozenset[Strategie] = frozenset(
+    {
+        Strategie.NU_MAXIMAAL,
+        Strategie.DOEL,
+        Strategie.VOORVERWARMEN,
+        Strategie.NETBLOK,
+    }
+)
+
 
 class Rol(StrEnum):
     """Welke Peblar-entiteit een aanroep raakt."""
@@ -71,7 +81,7 @@ def gewenste_instellingen(
         return PeblarInstellingen(
             modus=PEBLAR_MODUS_ZON, stroom_a=stroom, net_doel_w=0.0, laden_aan=True
         )
-    if strategie is Strategie.NU_MAXIMAAL:
+    if strategie in NETLADEN:
         return PeblarInstellingen(
             modus=PEBLAR_MODUS_STANDAARD,
             stroom_a=stroom,
