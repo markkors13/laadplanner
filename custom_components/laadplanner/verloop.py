@@ -1,0 +1,87 @@
+"""Verwacht laadverloop tot vertrek, voor de grafiek in het paneel.
+
+Pure Python zonder Home Assistant. Simuleert in stappen: zon-overschot zolang
+de auto nog geen netladen nodig heeft, vanaf de laatste starttijd vol
+vermogen tot het doel, en nooit boven de laadlimiet van de auto.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from .zonprognose import Periode
+
+
+@dataclass(frozen=True, slots=True)
+class Punt:
+    """Begin van een stap: laadstand en het vermogen in die stap (kW)."""
+
+    tijd: datetime
+    laadstand: float
+    zon_kw: float
+    net_kw: float
+
+
+def zon_overschot(
+    perioden: Sequence[Periode],
+    moment: datetime,
+    huisverbruik_kw: float,
+    min_laad_kw: float,
+    max_laad_kw: float,
+) -> float:
+    """Vermogen dat de auto op `moment` uit zon kan laden (kW)."""
+    moment = moment.astimezone(UTC)
+    for periode in perioden:
+        if periode.start <= moment < periode.einde:
+            overschot = periode.kw - huisverbruik_kw
+            if overschot < min_laad_kw:
+                return 0.0
+            return min(overschot, max_laad_kw)
+    return 0.0
+
+
+def bereken_verloop(
+    nu: datetime,
+    tot: datetime,
+    laadstand: float,
+    perioden: Sequence[Periode],
+    laatste_start: datetime | None,
+    doel: float | None,
+    *,
+    max_laad_kw: float,
+    rendement: float,
+    capaciteit_kwh: float,
+    huisverbruik_kw: float,
+    min_laad_kw: float,
+    limiet: float = 100.0,
+    stap: timedelta = timedelta(minutes=15),
+) -> list[Punt]:
+    """Punten van `nu` tot en met `tot`, ervan uitgaand dat de auto aangesloten blijft."""
+    tijd = nu.astimezone(UTC)
+    eind = tot.astimezone(UTC)
+    start_net = None if laatste_start is None else laatste_start.astimezone(UTC)
+    soc = min(laadstand, 100.0)
+    punten: list[Punt] = []
+    while tijd <= eind:
+        zon = net = 0.0
+        if soc < limiet:
+            zon = zon_overschot(perioden, tijd, huisverbruik_kw, min_laad_kw, max_laad_kw)
+            if (
+                start_net is not None
+                and doel is not None
+                and tijd >= start_net
+                and soc < doel
+            ):
+                net = max_laad_kw - zon
+        punten.append(Punt(tijd, round(soc, 2), round(zon, 3), round(net, 3)))
+        uren = min(stap, max(eind - tijd, timedelta(0))).total_seconds() / 3600
+        if zon + net > 0:
+            soc = min(soc + (zon + net) * uren * rendement / capaciteit_kwh * 100, limiet)
+        if uren == 0:
+            break
+        tijd += stap
+        if tijd > eind and punten[-1].tijd < eind:
+            tijd = eind
+    return punten

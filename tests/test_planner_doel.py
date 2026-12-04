@@ -225,3 +225,19 @@ def test_hysterese_vertraagt_netblok_naar_zon() -> None:
     beslissing = plan(invoer(sinds + timedelta(minutes=1), netblok=False), vorige, CONFIG)
     assert beslissing.strategie is Strategie.NETBLOK
     assert beslissing.sinds == sinds
+
+
+def test_doel_boven_laadlimiet_auto() -> None:
+    from custom_components.laadplanner.doelen import DoelBron, Vertrek
+    from custom_components.laadplanner.planner import PlannerConfig, bereken_doelplan
+
+    nu = datetime(2027, 1, 4, 20, tzinfo=UTC)
+    vertrek = Vertrek(nu + timedelta(hours=12), 95, DoelBron.EENMALIG)
+    plan_ = bereken_doelplan(nu, vertrek, 80, False, PlannerConfig(), laadlimiet=90)
+    assert plan_.effectief_doel == 90
+    assert plan_.benodigde_energie_kwh == pytest.approx(10 / 100 * 70 / 0.9, abs=0.01)
+    assert plan_.verwachte_laadstand == 90
+    assert plan_.haalbaar
+    # Al boven de limiet: niets nodig, verwacht blijft de huidige stand.
+    hoog = bereken_doelplan(nu, vertrek, 92, False, PlannerConfig(), laadlimiet=90)
+    assert hoog.benodigde_energie_kwh == 0 and hoog.verwachte_laadstand == 92

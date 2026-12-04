@@ -32,6 +32,9 @@ Onbekend wisselen direct.
 - Benodigde energie = max(doel − laadstand, 0) / 100 × C / η, +10 % als de
   laatste Polestar-meting ouder is dan 6 uur.
 - Netladen vanaf = vertrek − energie / max. vermogen − marge (30 min).
+- Ligt het doel boven de laadlimiet die in de auto is ingesteld
+  (`sensor.polestar_charging_target_level`), dan rekent de planner met die
+  limiet: de auto stopt daar zelf. Het paneel waarschuwt dan.
 - Is het doel niet meer haalbaar, dan direct Doel en een melding met de
   verwachte laadstand bij vertrek.
 - Met de zonnevoorspelling aan (opties → Zonnevoorspelling) schuift netladen
@@ -99,6 +102,29 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
 - `laadplanner.export_sessies` schrijft alle sessies naar
   `config/laadplanner_sessies.csv` (puntkomma, decimale komma, voor Excel).
 
+## Paneel
+
+De integratie zet een paneel "Laadplanner" in de zijbalk (ook voor
+niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
+
+- **Status**: geschatte laadstand met de laadlimiet van de auto, actieradius,
+  strategie met reden, de knop "Nu maximaal laden", laadvermogen zon/net en
+  de lopende sessie.
+- **Plan**: volgend vertrek, benodigde energie, netladen vanaf, en een grafiek
+  met de verwachte zon, de netlaadblokken en het verwachte verloop van de
+  laadstand tot vertrek. Eenmalige doelen toevoegen en verwijderen.
+- **Sessies**: totalen deze maand en dit jaar, een staafgrafiek per maand
+  (zon/net) en de sessielijst; exporteren als CSV downloadt het bestand
+  direct (ook op de telefoon).
+- **Instellingen**: hoofdschakelaar, doelen, voorverwarmen, gebruikte waarden
+  (capaciteit, vermogen, rendement, tarief), rendement resetten en een link
+  naar de opties.
+
+Het paneel gebruikt de entiteiten hieronder en drie websocket-commando's:
+`laadplanner/data` (plan, verloop, zon, sessies, maandtotalen),
+`laadplanner/csv` en `laadplanner/eenmalig_verwijderen`. Het volgt het
+licht/donker-thema van Home Assistant.
+
 ## Entiteiten
 
 Alle entiteiten horen bij het apparaat "Laadplanner". De entity-id's liggen vast,
@@ -157,8 +183,12 @@ eerst naast EVCC vergelijken.
 Via HACS als custom repository, of kopieer `custom_components/laadplanner`
 naar de `config/custom_components`-map van Home Assistant en herstart. Voeg
 daarna de integratie "Laadplanner" toe; de bekende entity-id's staan al
-ingevuld. Een bestaande installatie uit fase 1 of 2 wordt automatisch
-gemigreerd (de ERE-sensor van Joulo wordt dan aangevuld).
+ingevuld. Een bestaande installatie wordt automatisch gemigreerd: de
+ERE-sensor van Joulo en de Polestar-sensoren voor actieradius, laadlimiet en
+laadstatus worden aangevuld (`sensor.polestar_range`,
+`sensor.polestar_charging_target_level`, `sensor.polestar_charging_status`).
+Na een update van het paneel kan een harde verversing van de browser of de
+app nodig zijn.
 
 Voor netblokken: maak een schedule-helper aan met de tijdsblokken waarin van
 het net geladen mag worden, en kies die in de opties van de Laadplanner.
@@ -173,4 +203,4 @@ py -3.14 -m venv .venv
 ```
 
 De unit-tests dekken de pure modules (`planner.py`, `doelen.py`,
-`schatting.py`, `sessie.py`, `zonprognose.py`, `actuator.py`) en hebben Home Assistant niet nodig.
+`schatting.py`, `sessie.py`, `zonprognose.py`, `verloop.py`, `actuator.py`) en hebben Home Assistant niet nodig.

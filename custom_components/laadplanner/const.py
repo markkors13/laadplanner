@@ -26,6 +26,10 @@ CONF_AUTO_LAATST_BIJGEWERKT = "auto_laatst_bijgewerkt"
 CONF_AUTO_BEREIK_VOL = "auto_bereik_vol"
 # Sinds fase 3 (minor version 3).
 CONF_ERE = "ere_schatting"
+# Sinds fase 5 (minor version 4), voor het paneel.
+CONF_AUTO_BEREIK = "auto_bereik"
+CONF_AUTO_LAADLIMIET = "auto_laadlimiet"
+CONF_AUTO_LAADSTATUS = "auto_laadstatus"
 
 # Standaardwaarden, gecontroleerd in Home Assistant op 2026-12-04.
 STANDAARD_ENTITEITEN: dict[str, str] = {
@@ -44,6 +48,9 @@ STANDAARD_ENTITEITEN: dict[str, str] = {
     CONF_AUTO_LAATST_BIJGEWERKT: "sensor.polestar_last_updated_battery_data",
     CONF_AUTO_BEREIK_VOL: "sensor.polestar_estimate_full_charge_range",
     CONF_ERE: "sensor.buiten_peblar_business_estimated_session_ere_payout",
+    CONF_AUTO_BEREIK: "sensor.polestar_range",
+    CONF_AUTO_LAADLIMIET: "sensor.polestar_charging_target_level",
+    CONF_AUTO_LAADSTATUS: "sensor.polestar_charging_status",
 }
 
 # Rollen die in fase 2 zijn toegevoegd; de migratie vult ze aan.
@@ -53,6 +60,7 @@ FASE2_ENTITEITEN = (
     CONF_AUTO_BEREIK_VOL,
 )
 FASE3_ENTITEITEN = (CONF_ERE,)
+FASE5_ENTITEITEN = (CONF_AUTO_BEREIK, CONF_AUTO_LAADLIMIET, CONF_AUTO_LAADSTATUS)
 
 # Opties (entry.options).
 CONF_MAX_STROOM = "max_stroom"
@@ -122,6 +130,11 @@ MELDING_ONHAALBAAR = f"{DOMAIN}_doel_onhaalbaar"
 
 OPSLAG_SLEUTEL = DOMAIN
 OPSLAG_VERSIE = 1
+
+# Paneel.
+PANEEL_URL = "laadplanner"
+PANEEL_COMPONENT = "laadplanner-panel"
+PANEEL_STATISCH = "/laadplanner_static"
 
 SERVICE_EENMALIG_TOEVOEGEN = "eenmalig_doel_toevoegen"
 SERVICE_EENMALIG_WISSEN = "eenmalige_doelen_wissen"

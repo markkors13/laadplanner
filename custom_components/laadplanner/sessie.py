@@ -458,6 +458,29 @@ def bereken_totalen(records: Iterable[Sessierecord], vanaf: datetime) -> Totalen
     return Totalen(zon, net, kosten, besparing, ere, aantal)
 
 
+def per_maand(
+    records: Iterable[Sessierecord], nu: datetime, tijdzone: tzinfo, aantal: int = 12
+) -> list[tuple[str, Totalen]]:
+    """Totalen per kalendermaand (lokale tijd), de laatste `aantal` maanden, oud → nieuw."""
+    lokaal = nu.astimezone(tijdzone)
+    maanden: list[tuple[int, int]] = []
+    jaar, maand = lokaal.year, lokaal.month
+    for _ in range(aantal):
+        maanden.append((jaar, maand))
+        jaar, maand = (jaar, maand - 1) if maand > 1 else (jaar - 1, 12)
+    maanden.reverse()
+    groepen: dict[tuple[int, int], list[Sessierecord]] = {m: [] for m in maanden}
+    for record in records:
+        start = record.start.astimezone(tijdzone)
+        if (sleutel := (start.year, start.month)) in groepen:
+            groepen[sleutel].append(record)
+    uit = []
+    for jaar, maand in maanden:
+        vanaf = datetime(jaar, maand, 1, tzinfo=tijdzone)
+        uit.append((f"{jaar:04d}-{maand:02d}", bereken_totalen(groepen[(jaar, maand)], vanaf)))
+    return uit
+
+
 # -- export -----------------------------------------------------------------
 
 CSV_KOLOMMEN = (

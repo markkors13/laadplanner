@@ -18,8 +18,11 @@ from homeassistant.helpers import entity_registry as er, selector
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_AUTO_BEREIK,
     CONF_AUTO_BEREIK_VOL,
+    CONF_AUTO_LAADLIMIET,
     CONF_AUTO_LAADSTAND,
+    CONF_AUTO_LAADSTATUS,
     CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
     CONF_CAPACITEIT_KWH,
@@ -84,6 +87,9 @@ ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
     (CONF_AUTO_LAATST_BIJGEWERKT, "sensor", False),
     (CONF_AUTO_BEREIK_VOL, "sensor", False),
     (CONF_ERE, "sensor", False),
+    (CONF_AUTO_BEREIK, "sensor", False),
+    (CONF_AUTO_LAADLIMIET, "sensor", False),
+    (CONF_AUTO_LAADSTATUS, "sensor", False),
 ]
 
 
@@ -175,7 +181,7 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Kies de entiteiten van laadpaal, netmeter, omvormer en auto."""
 
     VERSION = 1
-    MINOR_VERSION = 3
+    MINOR_VERSION = 4
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

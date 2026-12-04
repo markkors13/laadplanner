@@ -1,0 +1,226 @@
+"""Websocket-API voor het paneel: plan, verloop, sessies en export."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_AUTO_LAADLIMIET,
+    CONF_SOLCAST_ACTIEF,
+    DOMAIN,
+    EXPORT_BESTAND,
+)
+from .coordinator import LaadplannerCoordinator
+from .sessie import naar_csv, per_maand, tarief_op
+from .verloop import bereken_verloop, zon_overschot
+
+# Grafiek: tot vertrek, maar minimaal 6 en maximaal 48 uur vooruit.
+GRAFIEK_MIN = timedelta(hours=6)
+GRAFIEK_STANDAARD = timedelta(hours=24)
+GRAFIEK_MAX = timedelta(hours=48)
+MAX_SESSIES = 500
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
+
+
+def _coordinator(hass: HomeAssistant) -> LaadplannerCoordinator | None:
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return entries[0].runtime_data if entries else None
+
+
+@callback
+def async_registreer(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_data)
+    websocket_api.async_register_command(hass, ws_csv)
+    websocket_api.async_register_command(hass, ws_eenmalig_verwijderen)
+
+
+def _niet_geladen(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
+    connection.send_error(msg_id, "niet_geladen", "De Laadplanner is niet geladen")
+
+
+def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
+    """Alles wat het paneel naast de entiteit-states nodig heeft."""
+    nu = dt_util.now()
+    tijdzone = dt_util.get_default_time_zone()
+    data = coordinator.data
+    config = coordinator.planner_config()
+    entry = coordinator.config_entry
+
+    vertrek = None if data is None else data.vertrek
+    plan_ = None if data is None else data.beslissing.doelplan
+    tot = nu + GRAFIEK_STANDAARD
+    if vertrek is not None:
+        tot = min(max(vertrek.tijd, nu + GRAFIEK_MIN), nu + GRAFIEK_MAX)
+
+    zon_actief = bool(entry.options.get(CONF_SOLCAST_ACTIEF, False))
+    perioden = coordinator.zon_perioden or coordinator.lees_zon_perioden(altijd=True)
+    limiet = coordinator.getal(CONF_AUTO_LAADLIMIET) or 100.0
+    laadstand = None if data is None else data.laadstand_geschat
+
+    verloop = []
+    if laadstand is not None:
+        verloop = [
+            {
+                "t": _iso(punt.tijd),
+                "soc": punt.laadstand,
+                "zon": punt.zon_kw,
+                "net": punt.net_kw,
+            }
+            for punt in bereken_verloop(
+                nu,
+                tot,
+                laadstand,
+                perioden,
+                None if plan_ is None else plan_.laatste_start,
+                None if vertrek is None else vertrek.laadstand,
+                max_laad_kw=config.max_vermogen_kw,
+                rendement=config.rendement,
+                capaciteit_kwh=config.capaciteit_kwh,
+                huisverbruik_kw=config.huisverbruik_kw,
+                min_laad_kw=config.min_zon_kw,
+                limiet=max(limiet, 1.0),
+            )
+        ]
+    zon = [
+        {
+            "t": _iso(periode.start),
+            "pv": round(periode.kw, 3),
+            "auto": round(
+                zon_overschot(
+                    perioden,
+                    periode.start,
+                    config.huisverbruik_kw,
+                    config.min_zon_kw,
+                    config.max_vermogen_kw,
+                ),
+                3,
+            ),
+        }
+        for periode in perioden
+        if periode.einde > nu and periode.start < tot
+    ]
+
+    tarief = tarief_op(coordinator.tarieven, nu.date())
+    sessies = sorted(coordinator.sessies, key=lambda r: r.start, reverse=True)
+    return {
+        "entiteiten": dict(entry.data),
+        "entry_id": entry.entry_id,
+        "nu": _iso(nu),
+        "grafiek_tot": _iso(tot),
+        "vertrek": None
+        if vertrek is None
+        else {
+            "tijd": _iso(vertrek.tijd),
+            "laadstand": vertrek.laadstand,
+            "bron": vertrek.bron.value,
+            "afstand_km": vertrek.afstand_km,
+        },
+        "doelplan": None
+        if plan_ is None
+        else {
+            "benodigde_energie_kwh": plan_.benodigde_energie_kwh,
+            "laatste_start": _iso(plan_.laatste_start),
+            "verwachte_laadstand": plan_.verwachte_laadstand,
+            "haalbaar": plan_.haalbaar,
+            "zon_energie_kwh": plan_.zon_energie_kwh,
+            "effectief_doel": plan_.effectief_doel,
+        },
+        "zon_actief": zon_actief,
+        "zon": zon,
+        "verloop": verloop,
+        "laadlimiet": limiet,
+        "eenmalig": [
+            {
+                "vertrek": _iso(doel.vertrek),
+                "laadstand": doel.laadstand,
+                "afstand_km": doel.afstand_km,
+            }
+            for doel in sorted(coordinator.eenmalig, key=lambda d: d.vertrek)
+        ],
+        "sessies": [record.samenvatting() for record in sessies[:MAX_SESSIES]],
+        "aantal_sessies": len(sessies),
+        "maanden": [
+            {
+                "maand": maand,
+                "kwh_zon": round(totaal.kwh_zon, 2),
+                "kwh_net": round(totaal.kwh_net, 2),
+                "kosten_eur": round(totaal.kosten_eur, 2),
+                "besparing_eur": round(totaal.besparing_eur, 2),
+                "ere_eur": round(totaal.ere_eur, 2),
+                "aantal": totaal.aantal,
+            }
+            for maand, totaal in per_maand(coordinator.sessies, nu, tijdzone)
+        ],
+        "tarief": {
+            **tarief.naar_dict(),
+            "zon_netto": round(tarief.zon_netto, 5),
+        },
+        "instellingen": {
+            "capaciteit_kwh": config.capaciteit_kwh,
+            "max_vermogen_kw": config.max_vermogen_kw,
+            "rendement_pct": round(config.rendement * 100, 1),
+            "rendement_geleerd": coordinator.rendement_geleerd is not None,
+            "marge_min": round(config.marge.total_seconds() / 60),
+            "huisverbruik_w": round(config.huisverbruik_kw * 1000),
+        },
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/data"})
+@callback
+def ws_data(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    connection.send_result(msg["id"], paneel_data(coordinator))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/csv"})
+@callback
+def ws_csv(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """CSV als tekst, zodat het paneel hem als download aanbiedt (ook op de telefoon)."""
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    connection.send_result(
+        msg["id"],
+        {
+            "bestandsnaam": EXPORT_BESTAND,
+            "csv": naar_csv(coordinator.sessies, dt_util.get_default_time_zone()),
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/eenmalig_verwijderen",
+        vol.Required("vertrek"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_eenmalig_verwijderen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    vertrek = dt_util.parse_datetime(msg["vertrek"])
+    if vertrek is None:
+        connection.send_error(msg["id"], "ongeldig", "Ongeldige vertrektijd")
+        return
+    verwijderd = await coordinator.async_verwijder_eenmalig(vertrek)
+    connection.send_result(msg["id"], {"verwijderd": verwijderd})

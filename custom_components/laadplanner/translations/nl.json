@@ -25,7 +25,10 @@
           "auto_verbinding": "Auto: laadkabelstatus (sensor)",
           "auto_laatst_bijgewerkt": "Auto: tijdstip laatste accumeting (sensor)",
           "auto_bereik_vol": "Auto: bereik bij volle accu (sensor, km)",
-          "ere_schatting": "Joulo: geschatte ERE-opbrengst sessie (sensor, EUR)"
+          "ere_schatting": "Joulo: geschatte ERE-opbrengst sessie (sensor, EUR)",
+          "auto_bereik": "Auto: actieradius (sensor, km)",
+          "auto_laadlimiet": "Auto: ingestelde laadlimiet (sensor, %)",
+          "auto_laadstatus": "Auto: laadstatus (sensor)"
         }
       }
     }

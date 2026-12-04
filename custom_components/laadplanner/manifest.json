@@ -3,11 +3,17 @@
   "name": "Laadplanner",
   "codeowners": [],
   "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/OWNER/laadplanner",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/OWNER/laadplanner/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

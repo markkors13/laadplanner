@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import voluptuous as vol
 
+from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import (
     HomeAssistant,
@@ -16,6 +19,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -25,6 +29,10 @@ from .const import (
     DOMAIN,
     FASE2_ENTITEITEN,
     FASE3_ENTITEITEN,
+    FASE5_ENTITEITEN,
+    PANEEL_COMPONENT,
+    PANEEL_STATISCH,
+    PANEEL_URL,
     SERVICE_EENMALIG_TOEVOEGEN,
     SERVICE_EENMALIG_WISSEN,
     SERVICE_EXPORT,
@@ -33,6 +41,7 @@ from .const import (
 )
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
 from .doelen import EenmaligDoel, afstand_naar_laadstand
+from .websocket import async_registreer as async_registreer_websocket
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +53,9 @@ PLATFORMS: list[Platform] = [
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+FRONTEND_MAP = Path(__file__).parent / "frontend"
+PANEEL_BESTAND = "laadplanner-panel.js"
 
 EENMALIG_SCHEMA = vol.Schema(
     {
@@ -122,7 +134,26 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(DOMAIN, SERVICE_RENDEMENT_RESETTEN, _async_reset_rendement)
+    async_registreer_websocket(hass)
+    # Een statisch pad kan maar één keer per HA-run geregistreerd worden.
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(PANEEL_STATISCH, str(FRONTEND_MAP), cache_headers=False)]
+    )
     return True
+
+
+async def _async_registreer_paneel(hass: HomeAssistant) -> None:
+    versie = (await async_get_integration(hass, DOMAIN)).version
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEEL_URL,
+        webcomponent_name=PANEEL_COMPONENT,
+        sidebar_title="Laadplanner",
+        sidebar_icon="mdi:ev-station",
+        # Versie in de URL: na een update laadt de browser het nieuwe paneel.
+        module_url=f"{PANEEL_STATISCH}/{PANEEL_BESTAND}?v={versie}",
+        require_admin=False,
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> bool:
@@ -133,12 +164,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) 
     coordinator.async_start_listeners()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _async_registreer_paneel(hass)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> bool:
     """Ruim de integratie op; bewaar eerst de lopende sessie."""
     await entry.runtime_data.async_bewaar_nu()
+    frontend.async_remove_panel(hass, PANEEL_URL, warn_if_unknown=False)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
@@ -146,6 +179,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry
     """Nieuwe rollen aanvullen met hun standaard-entiteit.
 
     1.1 → 1.2: laadstand-schatting en km-doelen. 1.2 → 1.3: ERE-schatting.
+    1.3 → 1.4: bereik, laadlimiet en laadstatus van de auto (paneel).
     """
     if entry.version > 1:
         return False
@@ -161,4 +195,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry
             data.setdefault(rol, STANDAARD_ENTITEITEN[rol])
         hass.config_entries.async_update_entry(entry, data=data, minor_version=3)
         _LOGGER.info("Laadplanner-configuratie gemigreerd naar versie 1.3")
+    if entry.minor_version < 4:
+        data = dict(entry.data)
+        for rol in FASE5_ENTITEITEN:
+            data.setdefault(rol, STANDAARD_ENTITEITEN[rol])
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=4)
+        _LOGGER.info("Laadplanner-configuratie gemigreerd naar versie 1.4")
     return True

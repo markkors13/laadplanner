@@ -33,6 +33,7 @@ from .actuator import (
 )
 from .const import (
     CONF_AUTO_BEREIK_VOL,
+    CONF_AUTO_LAADLIMIET,
     CONF_AUTO_LAADSTAND,
     CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
@@ -228,6 +229,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.rendement_metingen = 0
         self.rendement_laatste_meting: float | None = None
         self.leerbasis: Anker | None = None
+        # Laatst gebruikte zonnevoorspelling (voor het paneel).
+        self.zon_perioden: tuple[Periode, ...] = ()
 
     # -- opslag -------------------------------------------------------------
 
@@ -322,7 +325,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         ]
         return tarieven or list(STANDAARD_TARIEVEN)
 
-    def _planner_config(self) -> PlannerConfig:
+    def planner_config(self) -> PlannerConfig:
         return PlannerConfig(
             hysterese=timedelta(minutes=self._optie(CONF_HYSTERESE_MIN, STANDAARD_HYSTERESE_MIN)),
             capaciteit_kwh=self.capaciteit_kwh,
@@ -337,9 +340,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             min_zon_kw=MIN_STROOM * 230 / 1000,
         )
 
-    def _zon_perioden(self) -> tuple[Periode, ...]:
-        """Solcast-perioden uit `detailedForecast`, als de voorspelling aan staat."""
-        if not self._optie(CONF_SOLCAST_ACTIEF, False):
+    def lees_zon_perioden(self, altijd: bool = False) -> tuple[Periode, ...]:
+        """Solcast-perioden uit `detailedForecast`, als de voorspelling aan staat.
+
+        `altijd` leest ze ook met de voorspelling uit (voor de grafiek).
+        """
+        if not altijd and not self._optie(CONF_SOLCAST_ACTIEF, False):
             return ()
         reeksen = []
         for entity_id in self._optie(CONF_SOLCAST_ENTITEITEN, STANDAARD_SOLCAST_ENTITEITEN):
@@ -363,7 +369,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             return None
         return state.state
 
-    def _getal(self, conf: str) -> float | None:
+    def getal(self, conf: str) -> float | None:
         waarde = self._state(conf)
         if waarde is None:
             return None
@@ -374,7 +380,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     def _vermogen_w(self, conf: str) -> float | None:
         """Vermogen in W, ook als de sensor kW meldt."""
-        waarde = self._getal(conf)
+        waarde = self.getal(conf)
         if waarde is None:
             return None
         entity_id = self._entiteit(conf)
@@ -387,14 +393,14 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         laden = self._state(CONF_PEBLAR_LADEN)
         return PeblarToestand(
             modus=self._state(CONF_PEBLAR_MODUS),
-            stroom_a=self._getal(CONF_PEBLAR_STROOM),
-            net_doel_w=self._getal(CONF_PEBLAR_NET_DOEL),
+            stroom_a=self.getal(CONF_PEBLAR_STROOM),
+            net_doel_w=self.getal(CONF_PEBLAR_NET_DOEL),
             laden_aan=None if laden is None else laden == STATE_ON,
         )
 
     def _meting(self) -> tuple[float | None, datetime | None]:
         """Laatste echte laadstand van de auto en het tijdstip ervan."""
-        laadstand = self._getal(CONF_AUTO_LAADSTAND)
+        laadstand = self.getal(CONF_AUTO_LAADSTAND)
         if laadstand is None:
             return None, None
         tijd = None
@@ -409,7 +415,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     def bereik_vol_km(self) -> float | None:
         """Geschat bereik met volle accu, voor doelen in km."""
-        return self._getal(CONF_AUTO_BEREIK_VOL)
+        return self.getal(CONF_AUTO_BEREIK_VOL)
 
     def _netblok_actief(self) -> bool:
         entity_id = self._optie(CONF_NETBLOK, None)
@@ -495,6 +501,20 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._bewaar()
         await self.async_refresh()
 
+    async def async_verwijder_eenmalig(self, vertrek: datetime) -> bool:
+        """Verwijder het eenmalige doel met deze vertrektijd."""
+        over = [
+            doel
+            for doel in self.eenmalig
+            if dt_util.as_utc(doel.vertrek) != dt_util.as_utc(vertrek)
+        ]
+        if len(over) == len(self.eenmalig):
+            return False
+        self.eenmalig = over
+        self._bewaar()
+        await self.async_refresh()
+        return True
+
     async def async_wis_eenmalig(self) -> None:
         self.eenmalig = []
         self._bewaar()
@@ -542,7 +562,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self, nu: datetime, aangesloten: bool
     ) -> tuple[float | None, float | None, datetime | None, bool]:
         """Werk tellerstanden en anker bij; geef schatting, meting, tijd, verouderd."""
-        teller = self._getal(CONF_PEBLAR_ENERGIE_TOTAAL)
+        teller = self.getal(CONF_PEBLAR_ENERGIE_TOTAAL)
         if teller is not None:
             self._tellermetingen = voeg_tellermeting_toe(
                 self._tellermetingen,
@@ -614,8 +634,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             return
         laad_w = self._vermogen_w(CONF_PEBLAR_VERMOGEN)
         p1_w = self._vermogen_w(CONF_NET_VERMOGEN)
-        teller = self._getal(CONF_PEBLAR_ENERGIE_TOTAAL)
-        ere = self._getal(CONF_ERE)
+        teller = self.getal(CONF_PEBLAR_ENERGIE_TOTAAL)
+        ere = self.getal(CONF_ERE)
         sessie = self.actieve_sessie
 
         if aangesloten:
@@ -772,7 +792,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             dt_util.get_default_time_zone(),
         )
 
-        zon_perioden = self._zon_perioden()
+        zon_perioden = self.zon_perioden = self.lees_zon_perioden()
         beslissing = plan(
             PlannerInput(
                 nu=nu,
@@ -784,9 +804,10 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 vertrek=vertrek,
                 netblok_actief=self._netblok_actief(),
                 zon_perioden=zon_perioden,
+                laadlimiet=self.getal(CONF_AUTO_LAADLIMIET),
             ),
             self._vorige,
-            self._planner_config(),
+            self.planner_config(),
         )
         if self._vorige is None or beslissing.strategie != self._vorige.strategie:
             _LOGGER.info("Strategie: %s (%s)", beslissing.strategie, beslissing.reden)
@@ -804,9 +825,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             regeling_actief=self.regeling_actief,
             laadpaal_status=status,
             auto_aangesloten=aangesloten,
-            laadvermogen_w=self._getal(CONF_PEBLAR_VERMOGEN),
-            net_vermogen_w=self._getal(CONF_NET_VERMOGEN),
-            pv_vermogen_w=self._getal(CONF_PV_VERMOGEN),
+            laadvermogen_w=self.getal(CONF_PEBLAR_VERMOGEN),
+            net_vermogen_w=self.getal(CONF_NET_VERMOGEN),
+            pv_vermogen_w=self.getal(CONF_PV_VERMOGEN),
             laadstand_geschat=None if geschat is None else round(geschat, 1),
             laadstand_gemeten=gemeten,
             laadstand_gemeten_op=gemeten_op,

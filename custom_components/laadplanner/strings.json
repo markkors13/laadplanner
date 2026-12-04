@@ -25,7 +25,10 @@
           "auto_verbinding": "Car: charging cable status (sensor)",
           "auto_laatst_bijgewerkt": "Car: time of last battery reading (sensor)",
           "auto_bereik_vol": "Car: range at full battery (sensor, km)",
-          "ere_schatting": "Joulo: estimated session ERE payout (sensor, EUR)"
+          "ere_schatting": "Joulo: estimated session ERE payout (sensor, EUR)",
+          "auto_bereik": "Car: range (sensor, km)",
+          "auto_laadlimiet": "Car: charge limit setting (sensor, %)",
+          "auto_laadstatus": "Car: charging status (sensor)"
         }
       }
     }

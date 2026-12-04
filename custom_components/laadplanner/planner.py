@@ -57,6 +57,8 @@ class PlannerInput:
     netblok_actief: bool = False
     # Solcast-perioden; leeg = geen zon meetellen.
     zon_perioden: tuple[Periode, ...] = ()
+    # Laadlimiet die in de auto is ingesteld; daarboven laadt de auto niet.
+    laadlimiet: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +87,8 @@ class Doelplan:
     verwachte_laadstand: float
     haalbaar: bool
     zon_energie_kwh: float = 0.0
+    # Doel na begrenzing op de laadlimiet van de auto.
+    effectief_doel: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,15 +167,19 @@ def bereken_doelplan(
     verouderd: bool,
     config: PlannerConfig,
     zon_perioden: tuple[Periode, ...] = (),
+    laadlimiet: float | None = None,
 ) -> Doelplan:
     """Benodigde energie (netzijde), laatste starttijd en verwachte laadstand.
 
     E_nodig = max(doel − nu, 0) / 100 × C / η, plus een toeslag als de
     meting verouderd is. Onbekende laadstand telt als 0 %. Verwachte zon
-    vóór de laatste start schuift die start naar achteren.
+    vóór de laatste start schuift die start naar achteren. Een doel boven de
+    laadlimiet van de auto telt als die limiet: verder laadt de auto niet.
     """
     huidig = 0.0 if laadstand is None else laadstand
-    tekort = max(vertrek.laadstand - huidig, 0.0)
+    plafond = 100.0 if laadlimiet is None else max(min(laadlimiet, 100.0), 0.0)
+    doel = min(float(vertrek.laadstand), plafond)
+    tekort = max(doel - huidig, 0.0)
     energie = tekort / 100 * config.capaciteit_kwh / config.rendement
     if verouderd and laadstand is not None:
         energie *= 1 + config.verouderd_toeslag
@@ -186,14 +194,19 @@ def bereken_doelplan(
 
     resterend_uur = max((_utc(vertrek.tijd) - _utc(nu)).total_seconds(), 0) / 3600
     bij_te_laden = resterend_uur * config.max_vermogen_kw * config.rendement
-    verwacht = min(100.0, huidig + bij_te_laden / config.capaciteit_kwh * 100)
+    verwacht = (
+        huidig
+        if huidig >= plafond
+        else min(plafond, huidig + bij_te_laden / config.capaciteit_kwh * 100)
+    )
     return Doelplan(
         vertrek=vertrek,
         benodigde_energie_kwh=round(energie, 3),
         laatste_start=laatste_start,
         verwachte_laadstand=round(verwacht, 1),
-        haalbaar=verwacht >= vertrek.laadstand - LAADSTAND_TOLERANTIE,
+        haalbaar=verwacht >= doel - LAADSTAND_TOLERANTIE,
         zon_energie_kwh=round(zon_kwh, 3),
+        effectief_doel=doel,
     )
 
 
@@ -313,6 +326,7 @@ def plan(
             invoer.laadstand_verouderd,
             config,
             invoer.zon_perioden,
+            invoer.laadlimiet,
         )
 
     strategie, reden = _kandidaat(invoer, doelplan, config)

@@ -273,3 +273,19 @@ def test_csv() -> None:
     assert eerste[5] == "80"  # pct_zon
     assert eerste[6] == "0,82"  # kosten
     assert "nee" in eerste
+
+
+def test_per_maand() -> None:
+    from custom_components.laadplanner.sessie import per_maand
+
+    records = [
+        _record(datetime(2027, 2, 28, 23, 30, tzinfo=UTC), 1, 0),  # 1 maart lokaal
+        _record(datetime(2027, 3, 5, 12, tzinfo=UTC), 2, 3),
+        _record(datetime(2026, 1, 5, 12, tzinfo=UTC), 9, 9),  # buiten bereik
+    ]
+    maanden = per_maand(records, datetime(2027, 3, 20, tzinfo=UTC), AMS, aantal=3)
+    assert [m for m, _ in maanden] == ["2027-01", "2027-02", "2027-03"]
+    assert maanden[1][1].aantal == 0
+    assert maanden[2][1].aantal == 2
+    assert maanden[2][1].kwh_zon == 3
+    assert maanden[2][1].kwh_net == 3

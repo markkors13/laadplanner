@@ -1,0 +1,1051 @@
+/*
+ * Laadplanner – zijbalkpaneel voor Home Assistant.
+ *
+ * Eén bestand zonder build-stap of externe bibliotheken. Live waarden komen
+ * uit `hass.states`; plan, verwacht verloop en sessies uit de websocket-API
+ * (`laadplanner/data`). Ontworpen voor de telefoon eerst.
+ */
+
+const E = {
+  strategie: "sensor.laadplanner_strategie",
+  regeling: "switch.laadplanner_laadregeling_actief",
+  numax: "switch.laadplanner_nu_maximaal",
+  soc: "sensor.laadplanner_geschatte_laadstand",
+  vertrek: "sensor.laadplanner_volgend_vertrek",
+  energie: "sensor.laadplanner_benodigde_energie",
+  netladen: "sensor.laadplanner_netladen_vanaf",
+  zonVerwacht: "sensor.laadplanner_verwachte_zon",
+  rendement: "sensor.laadplanner_laadrendement",
+  zonW: "sensor.laadplanner_laadvermogen_zon",
+  netW: "sensor.laadplanner_laadvermogen_net",
+  lopend: "sensor.laadplanner_lopende_sessie",
+  laatste: "sensor.laadplanner_laatste_sessie",
+  voorverwarmen: "number.laadplanner_voorverwarmen",
+};
+const PERIODE = (soort, periode) => `sensor.laadplanner_${soort}_${periode}`;
+const DOEL = (bron, wat) => `${wat === "vertrek" ? "time" : wat === "actief" ? "switch" : "number"}.laadplanner_doel_${bron}_${wat}`;
+const BRONNEN = [
+  ["werkdagen", "Werkdagen", "ma–vr"],
+  ["weekend", "Weekend", "za–zo"],
+];
+
+const STRATEGIEEN = {
+  nu_maximaal: ["Nu maximaal", "var(--lp-net)"],
+  doel: ["Doel", "var(--lp-net)"],
+  voorverwarmen: ["Voorverwarmen", "var(--lp-net)"],
+  netblok: ["Netblok", "var(--lp-net)"],
+  zon: ["Zon", "var(--lp-zon)"],
+  onbekend: ["Onbekend", "var(--secondary-text-color)"],
+};
+const BRON_NAMEN = { werkdagen: "Werkdagen", weekend: "Weekend", eenmalig: "Eenmalig" };
+const TABS = [
+  ["status", "Status"],
+  ["plan", "Plan"],
+  ["sessies", "Sessies"],
+  ["instellingen", "Instellingen"],
+];
+const VERVERS_MS = 60_000;
+
+const esc = (tekst) =>
+  String(tekst ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const getal = (waarde) => {
+  const n = typeof waarde === "number" ? waarde : parseFloat(waarde);
+  return Number.isFinite(n) ? n : null;
+};
+
+const fmt = (waarde, decimalen = 0) => {
+  const n = getal(waarde);
+  if (n === null) return "–";
+  return n.toLocaleString("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
+};
+const euro = (waarde) => (getal(waarde) === null ? "–" : `€ ${fmt(waarde, 2)}`);
+
+class LaadplannerPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._tab = (location.hash || "").replace("#", "") || "status";
+    if (!TABS.some(([id]) => id === this._tab)) this._tab = "status";
+    this._data = null;
+    this._fout = null;
+    this._sleutel = "";
+    this._uitgesteld = false;
+    this._sessiesTonen = 20;
+    this._doelSoort = "laadstand";
+    this._bezig = new Set();
+  }
+
+  // -- levenscyclus ---------------------------------------------------------
+
+  set hass(hass) {
+    const eerste = !this._hass;
+    this._hass = hass;
+    if (this._menu) {
+      this._menu.hass = hass;
+    }
+    if (eerste) {
+      this._bouw();
+      this._laad();
+      return;
+    }
+    const sleutel = this._stateSleutel();
+    if (sleutel !== this._sleutel) {
+      this._sleutel = sleutel;
+      this._render();
+    }
+  }
+
+  get hass() {
+    return this._hass;
+  }
+
+  set narrow(narrow) {
+    this._narrow = narrow;
+    if (this._menu) {
+      this._menu.narrow = narrow;
+      this._menu.style.display = narrow ? "" : "none";
+    }
+  }
+
+  set panel(panel) {
+    this._panel = panel;
+  }
+
+  connectedCallback() {
+    this._timer = setInterval(() => this._laad(), VERVERS_MS);
+    this._resize = new ResizeObserver(() => this._tekenGrafieken());
+    if (this._main) this._resize.observe(this._main);
+    if (this._hass && this._main) this._laad();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._resize?.disconnect();
+  }
+
+  _bouw() {
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>${CSS}</style>
+      <div class="kop">
+        <span class="menu"></span>
+        <div class="titel">Laadplanner</div>
+      </div>
+      <nav class="tabs" role="tablist"></nav>
+      <div class="scroll"><main></main></div>`;
+    this._main = root.querySelector("main");
+    this._scroll = root.querySelector(".scroll");
+    this._tabs = root.querySelector(".tabs");
+    if (customElements.get("ha-menu-button")) {
+      this._menu = document.createElement("ha-menu-button");
+      this._menu.hass = this._hass;
+      this._menu.narrow = this._narrow;
+      this._menu.style.display = this._narrow ? "" : "none";
+      root.querySelector(".menu").appendChild(this._menu);
+    }
+    root.addEventListener("click", (ev) => this._klik(ev));
+    root.addEventListener("change", (ev) => this._wijziging(ev));
+    root.addEventListener("input", (ev) => this._invoer(ev));
+    root.addEventListener("focusout", () => {
+      if (this._uitgesteld) setTimeout(() => this._render(), 0);
+    });
+    this._resize?.observe(this._main);
+    this._sleutel = this._stateSleutel();
+    this._render();
+  }
+
+  async _laad() {
+    if (!this._hass) return;
+    try {
+      this._data = await this._hass.callWS({ type: "laadplanner/data" });
+      this._fout = null;
+    } catch (err) {
+      this._fout = err?.message || String(err);
+    }
+    this._render();
+  }
+
+  _stateSleutel() {
+    const states = this._hass?.states || {};
+    if (!this._ids || this._idsVoor !== this._data) {
+      // Alleen eigen entiteiten en de gekoppelde auto/laadpaal volgen.
+      const eigen = Object.keys(states).filter((id) => id.includes(".laadplanner_"));
+      this._ids = [...eigen, ...Object.values(this._data?.entiteiten || {})];
+      this._idsVoor = this._data;
+    }
+    return this._ids.map((id) => states[id]?.last_updated || "").join("|");
+  }
+
+  // -- hulpjes --------------------------------------------------------------
+
+  _st(id) {
+    return id ? this._hass?.states?.[id] : undefined;
+  }
+
+  _waarde(id) {
+    const s = this._st(id);
+    if (!s || s.state === "unavailable" || s.state === "unknown") return null;
+    return s.state;
+  }
+
+  _extern(rol) {
+    return this._data?.entiteiten?.[rol];
+  }
+
+  get _tz() {
+    return this._hass?.config?.time_zone;
+  }
+
+  _tijd(iso, opties = { hour: "2-digit", minute: "2-digit" }) {
+    if (!iso) return "–";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "–";
+    return d.toLocaleString("nl-NL", { timeZone: this._tz, ...opties });
+  }
+
+  _dagTijd(iso) {
+    return this._tijd(iso, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  _aan(id) {
+    return this._waarde(id) === "on";
+  }
+
+  async _dienst(domein, dienst, data, sleutel) {
+    if (sleutel) {
+      this._bezig.add(sleutel);
+      this._render();
+    }
+    try {
+      await this._hass.callService(domein, dienst, data);
+    } catch (err) {
+      this._melding(err?.message || String(err));
+    } finally {
+      if (sleutel) this._bezig.delete(sleutel);
+      this._render();
+    }
+  }
+
+  _melding(tekst) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", { detail: { message: tekst }, bubbles: true, composed: true }),
+    );
+  }
+
+  _navigeer(pad) {
+    history.pushState(null, "", pad);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  // -- events ---------------------------------------------------------------
+
+  _klik(ev) {
+    const doel = ev.target.closest("[data-actie]");
+    if (!doel) return;
+    const actie = doel.dataset.actie;
+    const waarde = doel.dataset.waarde;
+    switch (actie) {
+      case "tab":
+        this._tab = waarde;
+        history.replaceState(null, "", `#${waarde}`);
+        this._render();
+        this._scroll.scrollTop = 0;
+        break;
+      case "schakel":
+        this._dienst("switch", this._aan(waarde) ? "turn_off" : "turn_on", { entity_id: waarde }, waarde);
+        break;
+      case "meer":
+        this._sessiesTonen += 30;
+        this._render();
+        break;
+      case "export":
+        this._exporteer();
+        break;
+      case "doelsoort":
+        this._doelSoort = waarde;
+        this._render();
+        break;
+      case "eenmalig-toevoegen":
+        this._eenmaligToevoegen();
+        break;
+      case "eenmalig-verwijderen":
+        this._eenmaligVerwijderen(waarde);
+        break;
+      case "rendement-reset":
+        if (confirm("Het geleerde laadrendement vergeten? De ingestelde startwaarde geldt dan weer.")) {
+          this._dienst("laadplanner", "rendement_resetten", {}).then(() => this._laad());
+        }
+        break;
+      case "opties":
+        this._navigeer("/config/integrations/integration/laadplanner");
+        break;
+      case "vernieuw":
+        this._laad();
+        break;
+    }
+  }
+
+  _wijziging(ev) {
+    const el = ev.target;
+    const id = el.dataset.entiteit;
+    if (!id) return;
+    if (el.type === "time" && el.value) {
+      this._dienst("time", "set_value", { entity_id: id, time: `${el.value}:00` });
+    } else if (el.type === "range" || el.type === "number") {
+      const n = getal(el.value);
+      if (n !== null) this._dienst("number", "set_value", { entity_id: id, value: n });
+    }
+  }
+
+  _invoer(ev) {
+    const el = ev.target;
+    if (el.type === "range" && el.dataset.toon) {
+      const uit = this.shadowRoot.getElementById(el.dataset.toon);
+      if (uit) uit.textContent = `${el.value}%`;
+    }
+  }
+
+  async _exporteer() {
+    try {
+      const { csv, bestandsnaam } = await this._hass.callWS({ type: "laadplanner/csv" });
+      const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = bestandsnaam;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      this._melding(`Exporteren mislukt: ${err?.message || err}`);
+    }
+  }
+
+  async _eenmaligToevoegen() {
+    const root = this.shadowRoot;
+    const moment = root.getElementById("em-vertrek")?.value;
+    const waarde = getal(root.getElementById("em-waarde")?.value);
+    if (!moment || waarde === null) {
+      this._melding("Vul een vertrektijd en een laadstand of afstand in.");
+      return;
+    }
+    const data = { vertrek: `${moment.replace("T", " ")}:00` };
+    data[this._doelSoort === "km" ? "afstand_km" : "laadstand"] = waarde;
+    await this._dienst("laadplanner", "eenmalig_doel_toevoegen", data, "eenmalig");
+    this._laad();
+  }
+
+  async _eenmaligVerwijderen(vertrek) {
+    try {
+      await this._hass.callWS({ type: "laadplanner/eenmalig_verwijderen", vertrek });
+    } catch (err) {
+      this._melding(err?.message || String(err));
+    }
+    this._laad();
+  }
+
+  // -- render ---------------------------------------------------------------
+
+  _render() {
+    if (!this._main || !this._hass) return;
+    const actief = this.shadowRoot.activeElement;
+    if (actief && ["INPUT", "SELECT", "TEXTAREA"].includes(actief.tagName)) {
+      this._uitgesteld = true;
+      return;
+    }
+    this._uitgesteld = false;
+    this._tabs.innerHTML = TABS.map(
+      ([id, naam]) =>
+        `<button role="tab" aria-selected="${id === this._tab}" class="${id === this._tab ? "actief" : ""}" data-actie="tab" data-waarde="${id}">${naam}</button>`,
+    ).join("");
+    const inhoud = {
+      status: () => this._status(),
+      plan: () => this._plan(),
+      sessies: () => this._sessies(),
+      instellingen: () => this._instellingen(),
+    }[this._tab]();
+    const fout = this._fout
+      ? `<div class="kaart waarschuwing">Gegevens laden mislukt: ${esc(this._fout)} <button class="link" data-actie="vernieuw">Opnieuw</button></div>`
+      : "";
+    if (!this._st(E.strategie)) {
+      this._main.innerHTML = `<div class="kaart">De Laadplanner-integratie is niet geladen.</div>`;
+      return;
+    }
+    this._main.innerHTML = fout + inhoud;
+    this._tekenGrafieken();
+  }
+
+  _tekenGrafieken() {
+    const plan = this.shadowRoot.getElementById("grafiek-plan");
+    if (plan) plan.innerHTML = this._planGrafiek(plan.clientWidth || 340);
+    const maanden = this.shadowRoot.getElementById("grafiek-maanden");
+    if (maanden) maanden.innerHTML = this._maandGrafiek(maanden.clientWidth || 340);
+  }
+
+  // -- Status ---------------------------------------------------------------
+
+  _status() {
+    const soc = getal(this._waarde(E.soc));
+    const socAttr = this._st(E.soc)?.attributes || {};
+    const strat = this._st(E.strategie);
+    const [stratNaam, stratKleur] = STRATEGIEEN[strat?.state] || ["–", "var(--secondary-text-color)"];
+    const bereik = getal(this._waarde(this._extern("auto_bereik")));
+    const limiet = getal(this._waarde(this._extern("auto_laadlimiet")));
+    const kabel = strat?.attributes?.auto_aangesloten;
+    const paal = strat?.attributes?.laadpaal_status;
+    const laadstatus = this._waarde(this._extern("auto_laadstatus"));
+    const zonW = getal(this._waarde(E.zonW)) || 0;
+    const netW = getal(this._waarde(E.netW)) || 0;
+    const lopend = this._st(E.lopend);
+    const sessie = lopend?.attributes || {};
+    const regeling = this._aan(E.regeling);
+    const numax = this._aan(E.numax);
+
+    const gemeten = socAttr.gemeten_op
+      ? `Gemeten ${fmt(socAttr.gemeten)}% · ${this._dagTijd(socAttr.gemeten_op)}${socAttr.verouderd ? ' · <span class="chip waarschuwing">verouderd</span>' : ""}`
+      : "Nog geen meting";
+
+    return `
+      <section class="kaart held">
+        ${this._meter(soc, limiet)}
+        <div class="held-info">
+          <div class="label">Actieradius</div>
+          <div class="groot">${bereik === null ? "–" : fmt(bereik)} <small>km</small></div>
+          <div class="label">Laadlimiet auto</div>
+          <div class="middel">${limiet === null ? "–" : `${fmt(limiet)}%`}</div>
+          <div class="sub">${gemeten}</div>
+        </div>
+      </section>
+
+      <section class="kaart">
+        <div class="rij">
+          <span class="pil" style="--kleur:${stratKleur}">${esc(stratNaam)}</span>
+          ${regeling ? "" : '<span class="chip">alleen meekijken</span>'}
+        </div>
+        <p class="reden">${esc(strat?.attributes?.reden || "")}</p>
+      </section>
+
+      <button class="knop-groot ${numax ? "aan" : ""}" data-actie="schakel" data-waarde="${E.numax}" ${this._bezig.has(E.numax) ? "disabled" : ""}>
+        <span class="knop-titel">${numax ? "Nu maximaal laden staat aan" : "Nu maximaal laden"}</span>
+        <span class="knop-sub">${numax ? "Tik om te stoppen; gaat ook uit bij loskoppelen" : "Vol vermogen van het net tot je loskoppelt"}</span>
+      </button>
+
+      <section class="raster">
+        ${this._tegel("Kabel", kabel ? "Aangesloten" : "Los", paal ? this._paalStatus(paal) : "")}
+        ${this._tegel("Laadstatus auto", laadstatus ? esc(laadstatus) : "–", "")}
+        ${this._tegel("Laden op zon", `${fmt(zonW / 1000, 1)} kW`, "", "var(--lp-zon)")}
+        ${this._tegel("Laden van het net", `${fmt(netW / 1000, 1)} kW`, "", "var(--lp-net)")}
+      </section>
+      ${this._splitsBalk(zonW, netW)}
+
+      <section class="kaart">
+        <h2>Deze sessie</h2>
+        ${
+          lopend && lopend.state !== "unknown" && lopend.state !== "unavailable"
+            ? `<div class="raster binnen">
+                ${this._mini("Geladen", `${fmt(lopend.state, 1)} kWh`)}
+                ${this._mini("Zon", sessie.pct_zon === null || sessie.pct_zon === undefined ? "–" : `${fmt(sessie.pct_zon)}%`)}
+                ${this._mini("Kosten", euro(sessie.kosten_eur))}
+                ${this._mini("Sinds", this._tijd(sessie.start))}
+              </div>`
+            : '<p class="sub">Geen auto aangesloten.</p>'
+        }
+      </section>
+
+      <section class="kaart schakelrij">
+        <div>
+          <div class="rij-titel">Laadregeling actief</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan."}</div>
+        </div>
+        ${this._schakelaar(E.regeling, regeling)}
+      </section>`;
+  }
+
+  _paalStatus(status) {
+    return (
+      {
+        no_ev_connected: "Laadpaal: geen auto",
+        charging: "Laadpaal: laden",
+        suspended: "Laadpaal: gepauzeerd",
+        error: "Laadpaal: fout",
+      }[status] || `Laadpaal: ${esc(status)}`
+    );
+  }
+
+  _meter(soc, limiet) {
+    const r = 52;
+    const omtrek = 2 * Math.PI * r;
+    const deel = soc === null ? 0 : Math.max(0, Math.min(100, soc)) / 100;
+    const limietHoek = limiet === null ? null : (Math.max(0, Math.min(100, limiet)) / 100) * 2 * Math.PI - Math.PI / 2;
+    const streep =
+      limietHoek === null
+        ? ""
+        : `<line x1="${60 + (r - 9) * Math.cos(limietHoek)}" y1="${60 + (r - 9) * Math.sin(limietHoek)}" x2="${60 + (r + 9) * Math.cos(limietHoek)}" y2="${60 + (r + 9) * Math.sin(limietHoek)}" class="meter-limiet"/>`;
+    return `
+      <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="Geschatte laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}">
+        <circle cx="60" cy="60" r="${r}" class="meter-bak"/>
+        <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
+        ${streep}
+        <text x="60" y="62" class="meter-getal">${soc === null ? "–" : fmt(soc)}<tspan class="meter-pct">%</tspan></text>
+        <text x="60" y="82" class="meter-label">geschat</text>
+      </svg>`;
+  }
+
+  _tegel(label, waarde, sub, kleur) {
+    return `<div class="tegel">
+      <div class="label">${kleur ? `<i class="stip" style="background:${kleur}"></i>` : ""}${label}</div>
+      <div class="middel">${waarde}</div>
+      ${sub ? `<div class="sub">${sub}</div>` : ""}
+    </div>`;
+  }
+
+  _mini(label, waarde) {
+    return `<div><div class="label">${label}</div><div class="middel">${waarde}</div></div>`;
+  }
+
+  _splitsBalk(zon, net) {
+    const totaal = zon + net;
+    if (totaal <= 0) return "";
+    const pz = (zon / totaal) * 100;
+    return `<div class="splits" aria-label="Verdeling zon en net">
+      <span style="width:${pz}%;background:var(--lp-zon)"></span><span style="width:${100 - pz}%;background:var(--lp-net)"></span>
+    </div>`;
+  }
+
+  _schakelaar(id, aan, label = "") {
+    return `<button class="schakelaar ${aan ? "aan" : ""}" role="switch" aria-checked="${aan}" aria-label="${esc(label)}" data-actie="schakel" data-waarde="${id}" ${this._bezig.has(id) ? "disabled" : ""}><span></span></button>`;
+  }
+
+  // -- Plan -----------------------------------------------------------------
+
+  _plan() {
+    const d = this._data;
+    if (!d) return '<div class="kaart">Laden…</div>';
+    const v = d.vertrek;
+    const p = d.doelplan;
+    const zonVerwacht = getal(this._waarde(E.zonVerwacht));
+
+    const vertrek = v
+      ? `<section class="kaart held-plan">
+          <div>
+            <div class="label">Volgend vertrek · ${esc(BRON_NAMEN[v.bron] || v.bron)}</div>
+            <div class="groot">${this._dagTijd(v.tijd)}</div>
+          </div>
+          <div class="doel">
+            <div class="label">Doel</div>
+            <div class="groot">${fmt(v.laadstand)}<small>%</small></div>
+            ${v.afstand_km ? `<div class="sub">${fmt(v.afstand_km)} km</div>` : ""}
+          </div>
+        </section>`
+      : `<section class="kaart"><h2>Geen vertrek gepland</h2><p class="sub">Zet een doel aan bij Instellingen of voeg hieronder een eenmalig doel toe. Tot die tijd laadt de auto alleen op zon.</p></section>`;
+
+    const cijfers = p
+      ? `<section class="raster">
+          ${this._tegel("Nog nodig", `${fmt(p.benodigde_energie_kwh, 1)} kWh`, "aan de netzijde")}
+          ${this._tegel("Netladen vanaf", p.laatste_start ? this._tijd(p.laatste_start) : "niet nodig", p.laatste_start ? this._tijd(p.laatste_start, { weekday: "short", day: "numeric", month: "short" }) : "")}
+          ${this._tegel("Verwacht bij vertrek", `${fmt(p.verwachte_laadstand)}%`, p.haalbaar ? '<span class="chip goed">haalbaar</span>' : '<span class="chip waarschuwing">niet haalbaar</span>')}
+          ${this._tegel("Zon vóór netladen", d.zon_actief ? `${fmt(zonVerwacht ?? p.zon_energie_kwh, 1)} kWh` : "uit", d.zon_actief ? "volgens Solcast" : "zonnevoorspelling staat uit", "var(--lp-zon)")}
+        </section>`
+      : "";
+
+    const begrensd =
+      v && p && p.effectief_doel !== null && p.effectief_doel !== undefined && p.effectief_doel < v.laadstand
+        ? `<div class="kaart waarschuwing">De laadlimiet in de auto staat op ${fmt(p.effectief_doel)}%: verder dan dat laadt de auto niet. Verhoog de limiet in de auto om ${fmt(v.laadstand)}% te halen.</div>`
+        : "";
+    return `
+      ${vertrek}
+      ${begrensd}
+      ${cijfers}
+      <section class="kaart">
+        <h2>Verwacht verloop</h2>
+        <div id="grafiek-plan" class="grafiek"></div>
+        <div class="legenda">
+          <span><i style="background:var(--lp-zon)"></i>zon voor de auto</span>
+          <span><i style="background:var(--lp-zon);opacity:.3"></i>zon totaal</span>
+          <span><i style="background:var(--lp-net)"></i>netladen</span>
+          <span><i class="lijn"></i>laadstand</span>
+        </div>
+        ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Aanzetten kan in de opties.</p>'}
+      </section>
+      ${this._eenmaligKaart()}`;
+  }
+
+  _planGrafiek(breedte) {
+    const d = this._data;
+    if (!d || !d.verloop?.length) return '<p class="sub">Nog geen laadstand bekend.</p>';
+    const W = Math.max(280, Math.round(breedte));
+    const H = W < 500 ? 200 : 240;
+    const m = { l: 34, r: 34, t: 14, b: 26 };
+    const t0 = Date.parse(d.nu);
+    const t1 = Date.parse(d.grafiek_tot);
+    const x = (iso) => m.l + ((Date.parse(iso) - t0) / (t1 - t0)) * (W - m.l - m.r);
+    const xt = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
+    const binnen = (t) => Math.max(m.l, Math.min(W - m.r, t));
+    const maxKw = Math.max(2, ...d.zon.map((z) => z.pv), ...d.verloop.map((p) => p.zon + p.net));
+    const kwSchaal = Math.ceil(maxKw);
+    const ySoc = (v) => m.t + (1 - v / 100) * (H - m.t - m.b);
+    const yKw = (k) => m.t + (1 - k / kwSchaal) * (H - m.t - m.b);
+    const delen = [];
+
+    // Raster: 0, 50, 100 %.
+    for (const v of [0, 50, 100]) {
+      delen.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${ySoc(v)}" y2="${ySoc(v)}" class="raster-lijn"/>`);
+      delen.push(`<text x="${m.l - 6}" y="${ySoc(v) + 4}" class="as as-l">${v}%</text>`);
+    }
+    delen.push(`<text x="${W - m.r + 6}" y="${yKw(kwSchaal) + 4}" class="as">${kwSchaal} kW</text>`);
+    delen.push(`<text x="${W - m.r + 6}" y="${yKw(0) + 4}" class="as">0</text>`);
+
+    // Netladen: banden waar het verloop net-vermogen heeft.
+    const punten = d.verloop;
+    for (let i = 0; i < punten.length - 1; i++) {
+      if (punten[i].net > 0) {
+        const a = x(punten[i].t);
+        const b = x(punten[i + 1].t);
+        delen.push(`<rect x="${a}" y="${m.t}" width="${Math.max(1, b - a)}" height="${H - m.t - m.b}" class="band-net"/>`);
+      }
+    }
+
+    // Zon: totaal en wat de auto ervan kan gebruiken (trappen per half uur).
+    const trap = (veld) => {
+      if (!d.zon.length) return "";
+      let pad = "";
+      for (const z of d.zon) {
+        const a = binnen(x(z.t));
+        const b = binnen(xt(Date.parse(z.t) + 30 * 60_000));
+        if (b <= a) continue;
+        pad += `M${a},${yKw(0)}V${yKw(z[veld])}H${b}V${yKw(0)}Z`;
+      }
+      return pad;
+    };
+    delen.push(`<path d="${trap("pv")}" class="zon-totaal"/>`);
+    delen.push(`<path d="${trap("auto")}" class="zon-auto"/>`);
+
+    // Laadlimiet en doel.
+    if (d.laadlimiet && d.laadlimiet < 100) {
+      delen.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${ySoc(d.laadlimiet)}" y2="${ySoc(d.laadlimiet)}" class="limiet"/>`);
+    }
+    if (d.vertrek) {
+      const xv = x(d.vertrek.tijd);
+      if (xv <= W - m.r + 0.5) {
+        delen.push(`<line x1="${xv}" x2="${xv}" y1="${m.t}" y2="${H - m.b}" class="vertrek"/>`);
+        delen.push(`<circle cx="${xv}" cy="${ySoc(d.vertrek.laadstand)}" r="4" class="doel-punt"/>`);
+      }
+    }
+
+    // Laadstand.
+    const lijn = punten.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${ySoc(p.soc).toFixed(1)}`).join("");
+    delen.push(`<path d="${lijn}" class="soc-lijn"/>`);
+
+    // Tijdas.
+    const uren = (t1 - t0) / 3_600_000;
+    const stap = uren <= 12 ? 2 : uren <= 30 ? (W < 500 ? 6 : 3) : W < 500 ? 12 : 6;
+    const eerste = new Date(t0);
+    eerste.setMinutes(0, 0, 0);
+    for (let t = eerste.getTime() + 3_600_000; t < t1; t += 3_600_000) {
+      const uur = Number(new Date(t).toLocaleString("en-GB", { timeZone: this._tz, hour: "2-digit", hour12: false }));
+      if (uur % stap !== 0) continue;
+      const xx = xt(t);
+      const tekst = uur === 0 ? new Date(t).toLocaleString("nl-NL", { timeZone: this._tz, weekday: "short" }) : `${String(uur).padStart(2, "0")}:00`;
+      delen.push(`<line x1="${xx}" x2="${xx}" y1="${H - m.b}" y2="${H - m.b + 4}" class="raster-lijn"/>`);
+      delen.push(`<text x="${xx}" y="${H - 8}" class="as as-m">${tekst}</text>`);
+    }
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Verwacht verloop van laadstand, zon en netladen">${delen.join("")}</svg>`;
+  }
+
+  _eenmaligKaart() {
+    const d = this._data;
+    const lijst = (d?.eenmalig || [])
+      .map(
+        (doel) => `<li>
+          <div>
+            <div class="rij-titel">${this._dagTijd(doel.vertrek)}</div>
+            <div class="sub">${doel.afstand_km ? `${fmt(doel.afstand_km)} km → ` : ""}${fmt(doel.laadstand)}%</div>
+          </div>
+          <button class="icoon" data-actie="eenmalig-verwijderen" data-waarde="${esc(doel.vertrek)}" aria-label="Verwijderen">✕</button>
+        </li>`,
+      )
+      .join("");
+    const morgen = new Date(Date.now() + 24 * 3_600_000);
+    morgen.setHours(8, 0, 0, 0);
+    const standaard = new Date(morgen.getTime() - morgen.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    const km = this._doelSoort === "km";
+    return `
+      <section class="kaart">
+        <h2>Eenmalige doelen</h2>
+        ${lijst ? `<ul class="lijst">${lijst}</ul>` : '<p class="sub">Geen eenmalige doelen.</p>'}
+        <div class="formulier">
+          <label>Vertrek<input id="em-vertrek" type="datetime-local" value="${standaard}"></label>
+          <div class="segment" role="radiogroup">
+            <button class="${km ? "" : "actief"}" data-actie="doelsoort" data-waarde="laadstand" role="radio" aria-checked="${!km}">Laadstand</button>
+            <button class="${km ? "actief" : ""}" data-actie="doelsoort" data-waarde="km" role="radio" aria-checked="${km}">Afstand</button>
+          </div>
+          <label>${km ? "Afstand (km)" : "Laadstand (%)"}<input id="em-waarde" type="number" inputmode="numeric" min="1" max="${km ? 1000 : 100}" value="${km ? 300 : 80}"></label>
+          <button class="knop" data-actie="eenmalig-toevoegen" ${this._bezig.has("eenmalig") ? "disabled" : ""}>Doel toevoegen</button>
+        </div>
+      </section>`;
+  }
+
+  // -- Sessies --------------------------------------------------------------
+
+  _sessies() {
+    const d = this._data;
+    const periode = (p) => ({
+      kwh: getal(this._waarde(PERIODE("laadenergie", p))),
+      zon: this._st(PERIODE("laadenergie", p))?.attributes?.pct_zon,
+      kosten: this._waarde(PERIODE("laadkosten", p)),
+      besparing: this._waarde(PERIODE("besparing", p)),
+      ere: this._waarde(PERIODE("ere", p)),
+      aantal: this._st(PERIODE("laadenergie", p))?.attributes?.aantal_sessies,
+    });
+    const totaal = (titel, t) => `
+      <section class="kaart">
+        <h2>${titel}</h2>
+        <div class="raster binnen">
+          ${this._mini("Geladen", `${fmt(t.kwh, 1)} kWh`)}
+          ${this._mini("Zon", t.zon === null || t.zon === undefined ? "–" : `${fmt(t.zon)}%`)}
+          ${this._mini("Kosten", euro(t.kosten))}
+          ${this._mini("Bespaard", euro(t.besparing))}
+          ${this._mini("ERE", euro(t.ere))}
+          ${this._mini("Sessies", fmt(t.aantal))}
+        </div>
+      </section>`;
+
+    const sessies = d?.sessies || [];
+    const lijst = sessies
+      .slice(0, this._sessiesTonen)
+      .map((s) => this._sessieKaart(s))
+      .join("");
+    return `
+      ${totaal("Deze maand", periode("maand"))}
+      ${totaal("Dit jaar", periode("jaar"))}
+      <section class="kaart">
+        <h2>Per maand</h2>
+        <div id="grafiek-maanden" class="grafiek"></div>
+        <div class="legenda">
+          <span><i style="background:var(--lp-zon)"></i>zon</span>
+          <span><i style="background:var(--lp-net)"></i>net</span>
+        </div>
+      </section>
+      <section class="kaart">
+        <div class="rij">
+          <h2>Sessies</h2>
+          <button class="knop klein" data-actie="export" ${sessies.length ? "" : "disabled"}>Exporteren (CSV)</button>
+        </div>
+        ${lijst ? `<ul class="sessies">${lijst}</ul>` : '<p class="sub">Nog geen afgesloten sessies.</p>'}
+        ${sessies.length > this._sessiesTonen ? `<button class="knop licht" data-actie="meer">Meer tonen (${sessies.length - this._sessiesTonen})</button>` : ""}
+        ${d && d.aantal_sessies > sessies.length ? `<p class="sub">De oudste ${d.aantal_sessies - sessies.length} sessies staan alleen in de export.</p>` : ""}
+      </section>`;
+  }
+
+  _sessieKaart(s) {
+    const totaal = getal(s.kwh_totaal) || 0;
+    const pz = totaal > 0 ? (s.kwh_zon / totaal) * 100 : 0;
+    const vlaggen = [
+      s.controle_afwijking ? `<span class="chip waarschuwing" title="Integratie wijkt af van de Peblar-teller">afwijking ${fmt(s.afwijking_pct, 1)}%</span>` : "",
+      s.splitsing_onvolledig ? '<span class="chip waarschuwing" title="P1-waarde ontbrak">splitsing onvolledig</span>' : "",
+      s.eind_verouderd ? '<span class="chip" title="Laatste meting van vóór het einde van het laden">eindstand verouderd</span>' : "",
+    ].join("");
+    const bijgeladen =
+      s.laadstand_begin !== null && s.laadstand_eind !== null && s.laadstand_begin !== undefined
+        ? `${fmt(s.laadstand_begin)} → ${fmt(s.laadstand_eind)}%`
+        : "–";
+    return `<li>
+      <div class="rij">
+        <div class="rij-titel">${this._dagTijd(s.start)}</div>
+        <div class="middel">${fmt(totaal, 1)} kWh</div>
+      </div>
+      <div class="splits dun"><span style="width:${pz}%;background:var(--lp-zon)"></span><span style="width:${100 - pz}%;background:var(--lp-net)"></span></div>
+      <div class="sessie-cijfers">
+        <span>${fmt(pz)}% zon</span>
+        <span>${euro(s.kosten_eur)}</span>
+        <span>${bijgeladen}</span>
+        <span>ERE ${euro(s.ere_eur)}</span>
+      </div>
+      ${vlaggen ? `<div class="vlaggen">${vlaggen}</div>` : ""}
+    </li>`;
+  }
+
+  _maandGrafiek(breedte) {
+    const maanden = this._data?.maanden || [];
+    if (!maanden.length) return "";
+    const W = Math.max(280, Math.round(breedte));
+    const H = 150;
+    const m = { l: 8, r: 8, t: 18, b: 22 };
+    const max = Math.max(1, ...maanden.map((x) => x.kwh_zon + x.kwh_net));
+    const kolom = (W - m.l - m.r) / maanden.length;
+    const balk = Math.max(6, kolom * 0.62);
+    const hoogte = (k) => (k / max) * (H - m.t - m.b);
+    const delen = [];
+    maanden.forEach((mnd, i) => {
+      const xx = m.l + i * kolom + (kolom - balk) / 2;
+      const hz = hoogte(mnd.kwh_zon);
+      const hn = hoogte(mnd.kwh_net);
+      const basis = H - m.b;
+      delen.push(`<rect x="${xx}" y="${basis - hn}" width="${balk}" height="${hn}" class="balk-net"/>`);
+      delen.push(`<rect x="${xx}" y="${basis - hn - hz}" width="${balk}" height="${hz}" class="balk-zon"/>`);
+      const [jaar, maand] = mnd.maand.split("-").map(Number);
+      const naam = new Date(Date.UTC(jaar, maand - 1, 15)).toLocaleString("nl-NL", { month: "short", timeZone: "UTC" }).replace(".", "");
+      delen.push(`<text x="${xx + balk / 2}" y="${H - 6}" class="as as-m">${W < 420 ? naam.slice(0, 1) : naam}</text>`);
+      const totaal = mnd.kwh_zon + mnd.kwh_net;
+      if (totaal > 0 && (W >= 420 || i === maanden.length - 1)) {
+        delen.push(`<text x="${xx + balk / 2}" y="${basis - hn - hz - 4}" class="as as-m">${fmt(totaal)}</text>`);
+      }
+    });
+    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Geladen kWh per maand, zon en net">${delen.join("")}</svg>`;
+  }
+
+  // -- Instellingen ---------------------------------------------------------
+
+  _instellingen() {
+    const d = this._data;
+    const regeling = this._aan(E.regeling);
+    const rendement = this._st(E.rendement);
+    const doelen = BRONNEN.map(([bron, naam, dagen]) => {
+      const actief = this._aan(DOEL(bron, "actief"));
+      const tijd = (this._waarde(DOEL(bron, "vertrek")) || "").slice(0, 5);
+      const stand = getal(this._waarde(DOEL(bron, "laadstand"))) ?? 65;
+      return `<section class="kaart">
+        <div class="schakelrij">
+          <div><div class="rij-titel">${naam}</div><div class="sub">${dagen}</div></div>
+          ${this._schakelaar(DOEL(bron, "actief"), actief, `Doel ${naam}`)}
+        </div>
+        <div class="formulier ${actief ? "" : "gedimd"}">
+          <label>Vertrektijd<input type="time" value="${esc(tijd)}" data-entiteit="${DOEL(bron, "vertrek")}"></label>
+          <label>Laadstand <output id="stand-${bron}">${fmt(stand)}%</output>
+            <input type="range" min="10" max="100" step="5" value="${stand}" data-entiteit="${DOEL(bron, "laadstand")}" data-toon="stand-${bron}">
+          </label>
+        </div>
+      </section>`;
+    }).join("");
+    const voorverwarmen = getal(this._waarde(E.voorverwarmen)) ?? 30;
+    const i = d?.instellingen || {};
+    const t = d?.tarief;
+    return `
+      <section class="kaart schakelrij">
+        <div>
+          <div class="rij-titel">Laadregeling actief</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: alleen meekijken. Zet EVCC eerst uit voordat je dit aanzet."}</div>
+        </div>
+        ${this._schakelaar(E.regeling, regeling, "Laadregeling actief")}
+      </section>
+
+      <h2 class="tussenkop">Doelen</h2>
+      ${doelen}
+      <section class="kaart">
+        <label class="regel">Voorverwarmen vóór vertrek
+          <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"> min</span>
+        </label>
+        <p class="sub">0 = uit. In dit venster laadt de auto van het net, zodat voorverwarmen niet uit de accu gaat.</p>
+      </section>
+
+      <h2 class="tussenkop">Auto en tarief</h2>
+      <section class="kaart">
+        <dl class="gegevens">
+          <dt>Accucapaciteit</dt><dd>${fmt(i.capaciteit_kwh)} kWh</dd>
+          <dt>Max. laadvermogen</dt><dd>${fmt(i.max_vermogen_kw, 1)} kW</dd>
+          <dt>Laadrendement</dt><dd>${fmt(rendement?.state, 1)}% <span class="sub">${rendement?.attributes?.bron === "geleerd" ? `geleerd uit ${fmt(rendement.attributes.metingen)} meting(en)` : "ingesteld"}</span></dd>
+          <dt>Marge vóór vertrek</dt><dd>${fmt(i.marge_min)} min</dd>
+          <dt>Zonnevoorspelling</dt><dd>${d?.zon_actief ? `aan, huisverbruik ${fmt(i.huisverbruik_w)} W` : "uit"}</dd>
+          <dt>Stroom van het net</dt><dd>${t ? `€ ${fmt(t.net, 5)}/kWh` : "–"}</dd>
+          <dt>Zon in de auto</dt><dd>${t ? `€ ${fmt(t.zon_netto, 5)}/kWh` : "–"}</dd>
+          <dt>Tarief geldig sinds</dt><dd>${t ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>
+        </dl>
+        <div class="knoppen">
+          ${this._hass?.user?.is_admin ? '<button class="knop" data-actie="opties">Opties wijzigen</button>' : ""}
+          ${rendement?.attributes?.bron === "geleerd" ? '<button class="knop licht" data-actie="rendement-reset">Rendement resetten</button>' : ""}
+        </div>
+        <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken wijzig je in de opties van de integratie.</p>
+      </section>`;
+  }
+}
+
+const CSS = `
+  :host {
+    --lp-zon: #f2b705;
+    --lp-net: #4a90e2;
+    --lp-groen: var(--success-color, #2fb46e);
+    --lp-rand: var(--divider-color, rgba(127,127,127,.25));
+    --lp-kaart: var(--card-background-color, var(--ha-card-background, #fff));
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--primary-background-color);
+    color: var(--primary-text-color);
+    font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif);
+    -webkit-font-smoothing: antialiased;
+  }
+  * { box-sizing: border-box; }
+  .kop {
+    flex: none;
+    display: flex; align-items: center; gap: 4px;
+    height: var(--header-height, 56px);
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top);
+    background: var(--app-header-background-color, var(--primary-color));
+    color: var(--app-header-text-color, #fff);
+  }
+  .titel { font-size: 20px; font-weight: 400; margin-left: 4px; }
+  .tabs {
+    flex: none;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    padding: 8px max(8px, calc((100% - 944px) / 2));
+    background: var(--primary-background-color);
+    border-bottom: 1px solid var(--lp-rand);
+  }
+  .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .tabs button {
+    min-height: 40px; border-radius: 20px; border: 1px solid var(--lp-rand);
+    background: var(--lp-kaart); color: var(--primary-text-color);
+    font: inherit; font-size: 14px; cursor: pointer; padding: 0 6px;
+  }
+  .tabs button.actief { background: var(--lp-groen); border-color: var(--lp-groen); color: #fff; font-weight: 500; }
+  main {
+    max-width: 960px; margin: 0 auto;
+    padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
+    display: grid; gap: 12px;
+  }
+  h2 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
+  .tussenkop { margin: 12px 4px 0; color: var(--secondary-text-color); font-size: 14px; text-transform: uppercase; letter-spacing: .04em; }
+  .kaart {
+    background: var(--lp-kaart); border-radius: var(--ha-card-border-radius, 12px);
+    border: 1px solid var(--lp-rand); padding: 14px 16px;
+    box-shadow: var(--ha-card-box-shadow, none);
+  }
+  .kaart.waarschuwing { border-color: var(--warning-color, #e6a100); }
+  .label { font-size: 12px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 6px; }
+  .sub { font-size: 13px; color: var(--secondary-text-color); margin: 4px 0 0; line-height: 1.4; }
+  .groot { font-size: 28px; font-weight: 500; line-height: 1.15; margin: 2px 0 8px; }
+  .groot small { font-size: 15px; font-weight: 400; color: var(--secondary-text-color); margin-left: 2px; }
+  .middel { font-size: 18px; font-weight: 500; margin-top: 2px; }
+  .rij { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rij h2 { margin: 0; }
+  .rij-titel { font-size: 15px; font-weight: 500; }
+  .reden { margin: 8px 0 0; font-size: 15px; line-height: 1.4; }
+  .pil {
+    display: inline-block; padding: 4px 14px; border-radius: 16px; font-weight: 500;
+    background: color-mix(in srgb, var(--kleur) 18%, transparent); color: var(--primary-text-color);
+    border: 1px solid var(--kleur);
+  }
+  .chip {
+    display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary-text-color) 15%, transparent); color: var(--secondary-text-color);
+  }
+  .chip.goed { background: color-mix(in srgb, var(--lp-groen) 18%, transparent); color: var(--lp-groen); }
+  .chip.waarschuwing { background: color-mix(in srgb, var(--warning-color, #e6a100) 20%, transparent); color: var(--warning-color, #b07800); }
+  .stip { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  .held { display: grid; grid-template-columns: minmax(120px, 160px) 1fr; gap: 16px; align-items: center; }
+  .held-info .groot { margin-bottom: 4px; }
+  .meter { width: 100%; height: auto; }
+  .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; }
+  .meter-vulling { fill: none; stroke: var(--lp-groen); stroke-width: 10; stroke-linecap: round; transition: stroke-dasharray .6s; }
+  .meter-limiet { stroke: var(--primary-text-color); stroke-width: 2; opacity: .6; }
+  .meter-getal { text-anchor: middle; font-size: 28px; font-weight: 500; fill: var(--primary-text-color); }
+  .meter-pct { font-size: 14px; }
+  .meter-label { text-anchor: middle; font-size: 11px; fill: var(--secondary-text-color); }
+
+  .raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .raster.binnen { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px 16px; }
+  .tegel { background: var(--lp-kaart); border: 1px solid var(--lp-rand); border-radius: var(--ha-card-border-radius, 12px); padding: 12px 14px; }
+
+  .splits { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--lp-rand); }
+  .splits.dun { height: 6px; margin: 8px 0; }
+
+  .knop-groot {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%;
+    min-height: 72px; padding: 14px 18px; border-radius: var(--ha-card-border-radius, 12px);
+    border: 2px solid var(--lp-net); background: var(--lp-kaart); color: var(--primary-text-color);
+    font: inherit; text-align: left; cursor: pointer;
+  }
+  .knop-groot.aan { background: var(--lp-net); color: #fff; }
+  .knop-groot.aan .knop-sub { color: rgba(255,255,255,.85); }
+  .knop-titel { font-size: 18px; font-weight: 500; }
+  .knop-sub { font-size: 13px; color: var(--secondary-text-color); }
+  .knop, .knop-groot, .schakelaar, .icoon, .segment button, .link { -webkit-tap-highlight-color: transparent; }
+  .knop {
+    min-height: 44px; padding: 0 18px; border-radius: 22px; border: none;
+    background: var(--lp-groen); color: #fff; font: inherit; font-weight: 500; cursor: pointer;
+  }
+  .knop.klein { min-height: 36px; padding: 0 14px; font-size: 14px; }
+  .knop.licht { background: transparent; color: var(--lp-groen); border: 1px solid var(--lp-groen); }
+  .knop:disabled, .knop-groot:disabled, .schakelaar:disabled { opacity: .5; cursor: default; }
+  .knoppen { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .link { background: none; border: none; color: var(--primary-color); font: inherit; text-decoration: underline; cursor: pointer; }
+  .icoon {
+    min-width: 44px; min-height: 44px; border: none; border-radius: 22px; background: transparent;
+    color: var(--secondary-text-color); font-size: 18px; cursor: pointer;
+  }
+
+  .schakelrij { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .schakelaar {
+    flex: none; width: 52px; height: 32px; border-radius: 16px; border: none; padding: 0;
+    background: var(--lp-rand); position: relative; cursor: pointer; transition: background .2s;
+  }
+  .schakelaar span {
+    position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s;
+  }
+  .schakelaar.aan { background: var(--lp-groen); }
+  .schakelaar.aan span { transform: translateX(20px); }
+
+  .held-plan { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .held-plan .doel { text-align: right; }
+  .grafiek { width: 100%; overflow: hidden; }
+  .grafiek svg { display: block; }
+  .raster-lijn { stroke: var(--lp-rand); stroke-width: 1; }
+  .as { font-size: 11px; fill: var(--secondary-text-color); }
+  .as-l { text-anchor: end; }
+  .as-m { text-anchor: middle; }
+  .band-net { fill: var(--lp-net); opacity: .28; }
+  .zon-totaal { fill: var(--lp-zon); opacity: .25; }
+  .zon-auto { fill: var(--lp-zon); opacity: .8; }
+  .soc-lijn { fill: none; stroke: var(--primary-text-color); stroke-width: 2.5; stroke-linejoin: round; }
+  .limiet { stroke: var(--secondary-text-color); stroke-dasharray: 4 4; }
+  .vertrek { stroke: var(--lp-groen); stroke-width: 2; stroke-dasharray: 2 3; }
+  .doel-punt { fill: var(--lp-groen); }
+  .balk-zon { fill: var(--lp-zon); }
+  .balk-net { fill: var(--lp-net); }
+  .legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
+  .legenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; }
+  .legenda i.lijn { height: 3px; border-radius: 2px; background: var(--primary-text-color); vertical-align: 3px; }
+
+  .lijst, .sessies { list-style: none; margin: 0; padding: 0; }
+  .lijst li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--lp-rand); }
+  .sessies li { padding: 12px 0; border-bottom: 1px solid var(--lp-rand); }
+  .sessies li:last-child, .lijst li:last-child { border-bottom: none; }
+  .sessie-cijfers { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--secondary-text-color); }
+  .vlaggen { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+  .formulier { display: grid; gap: 12px; margin-top: 12px; }
+  .formulier.gedimd { opacity: .55; }
+  label { display: grid; gap: 6px; font-size: 13px; color: var(--secondary-text-color); }
+  label.regel { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 15px; color: var(--primary-text-color); }
+  input[type="time"], input[type="datetime-local"], input[type="number"] {
+    min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--lp-rand);
+    background: var(--primary-background-color); color: var(--primary-text-color); font: inherit; font-size: 16px;
+    width: 100%;
+  }
+  .invoer-eenheid { display: flex; align-items: center; gap: 8px; color: var(--secondary-text-color); }
+  .invoer-eenheid input { width: 90px; }
+  input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--lp-groen); }
+  output { color: var(--primary-text-color); font-weight: 500; }
+  .segment { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--lp-rand); border-radius: 22px; overflow: hidden; }
+  .segment button { min-height: 40px; border: none; background: transparent; color: var(--primary-text-color); font: inherit; cursor: pointer; }
+  .segment button.actief { background: var(--lp-groen); color: #fff; }
+
+  .gegevens { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
+  .gegevens dt { color: var(--secondary-text-color); }
+  .gegevens dd { margin: 0; text-align: right; }
+
+  @media (min-width: 700px) {
+    main { padding: 8px 24px 32px; gap: 16px; }
+    .held { grid-template-columns: 200px 1fr; }
+  }
+  @media (max-width: 380px) {
+    .tabs button { font-size: 13px; }
+    .groot { font-size: 24px; }
+  }
+`;
+
+customElements.define("laadplanner-panel", LaadplannerPanel);
