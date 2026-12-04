@@ -59,23 +59,53 @@ const fmt = (waarde, decimalen = 0) => {
   if (n === null) return "–";
   return n.toLocaleString("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
 };
-// Zet `html` in `doel`, maar vervang alleen de kaarten die echt anders zijn.
-// Zo blijven scrollpositie, hover en ongewijzigde onderdelen rustig staan.
+// Werk `oud` bij naar `nieuw` zonder bestaande elementen te vervangen: alleen
+// teksten, attributen en ontbrekende/overtollige kinderen. Een element dat
+// tijdens een scrollgebaar (touchpad) verdwijnt, breekt dat gebaar af.
+const morph = (oud, nieuw) => {
+  if (oud.nodeType !== nieuw.nodeType || oud.nodeName !== nieuw.nodeName) {
+    oud.replaceWith(nieuw);
+    return;
+  }
+  if (oud.nodeType !== Node.ELEMENT_NODE) {
+    if (oud.nodeValue !== nieuw.nodeValue) oud.nodeValue = nieuw.nodeValue;
+    return;
+  }
+  for (const { name } of [...oud.attributes]) {
+    if (!nieuw.hasAttribute(name)) oud.removeAttribute(name);
+  }
+  for (const { name, value } of nieuw.attributes) {
+    if (oud.getAttribute(name) !== value) oud.setAttribute(name, value);
+  }
+  // Ingevoerde waarden zijn properties, geen attributen.
+  if (oud.nodeName === "INPUT" || oud.nodeName === "SELECT" || oud.nodeName === "TEXTAREA") {
+    if (oud.value !== nieuw.value) oud.value = nieuw.value;
+    if (oud.checked !== nieuw.checked) oud.checked = nieuw.checked;
+  }
+  morphKinderen(oud, nieuw);
+};
+
+const morphKinderen = (oud, nieuw) => {
+  const oudeKinderen = [...oud.childNodes];
+  const nieuweKinderen = [...nieuw.childNodes];
+  nieuweKinderen.forEach((kind, i) => {
+    if (i < oudeKinderen.length) morph(oudeKinderen[i], kind);
+    else oud.appendChild(kind);
+  });
+  for (const kind of oudeKinderen.slice(nieuweKinderen.length)) kind.remove();
+};
+
+// Zet `html` in `doel`; doet niets als er niets veranderd is.
 const vervang = (doel, html) => {
   if (doel._html === html) return;
   doel._html = html;
   const sjabloon = document.createElement("template");
   sjabloon.innerHTML = html;
-  const nieuw = [...sjabloon.content.children];
-  const oud = [...doel.children];
-  if (nieuw.length !== oud.length) {
-    doel.replaceChildren(...nieuw);
-    return;
-  }
-  nieuw.forEach((element, i) => {
-    if (!oud[i].isEqualNode(element)) oud[i].replaceWith(element);
-  });
+  morphKinderen(doel, sjabloon.content);
 };
+
+// Achtergrond-updates wachten tot zo lang na de laatste scrollbeweging.
+const SCROLL_RUST_MS = 400;
 
 const euro = (waarde) => (getal(waarde) === null ? "–" : `€ ${fmt(waarde, 2)}`);
 
@@ -111,7 +141,7 @@ class LaadplannerPanel extends HTMLElement {
     const sleutel = this._stateSleutel();
     if (sleutel !== this._sleutel) {
       this._sleutel = sleutel;
-      this._render();
+      this._achtergrondRender();
     }
   }
 
@@ -147,6 +177,8 @@ class LaadplannerPanel extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearTimeout(this._scrollWacht);
+    this._scrollWacht = null;
     this._resize?.disconnect();
   }
 
@@ -172,6 +204,7 @@ class LaadplannerPanel extends HTMLElement {
     root.addEventListener("click", (ev) => this._klik(ev));
     root.addEventListener("change", (ev) => this._wijziging(ev));
     root.addEventListener("input", (ev) => this._invoer(ev));
+    this._scroll.addEventListener("scroll", () => (this._gescrold = Date.now()), { passive: true });
     root.addEventListener("focusout", () => {
       if (this._uitgesteld) setTimeout(() => this._render(), 0);
     });
@@ -188,7 +221,22 @@ class LaadplannerPanel extends HTMLElement {
     } catch (err) {
       this._fout = err?.message || String(err);
     }
-    this._render();
+    this._achtergrondRender();
+  }
+
+  // Niet tekenen midden in een scrollgebaar; daarna één keer bijwerken.
+  _achtergrondRender() {
+    const rust = SCROLL_RUST_MS - (Date.now() - (this._gescrold || 0));
+    if (rust <= 0) {
+      this._render();
+      return;
+    }
+    if (!this._scrollWacht) {
+      this._scrollWacht = setTimeout(() => {
+        this._scrollWacht = null;
+        this._achtergrondRender();
+      }, rust);
+    }
   }
 
   _stateSleutel() {
@@ -921,7 +969,7 @@ const CSS = `
     background: var(--primary-background-color);
     border-bottom: 1px solid var(--lp-rand);
   }
-  .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .tabs button {
     min-height: 40px; border-radius: 20px; border: 1px solid var(--lp-rand);
     background: var(--lp-kaart); color: var(--primary-text-color);
