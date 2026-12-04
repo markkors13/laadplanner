@@ -1,0 +1,61 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "De Laadplanner is al ingesteld."
+    },
+    "error": {
+      "entiteit_onbekend": "Deze entiteit bestaat niet in Home Assistant."
+    },
+    "step": {
+      "user": {
+        "title": "Laadplanner instellen",
+        "description": "Kies de entiteiten van laadpaal, netmeter, omvormer en auto. De Laadplanner leest en schrijft alleen deze bestaande entiteiten.",
+        "data": {
+          "peblar_modus": "Laadpaal: laadmodus (select)",
+          "peblar_stroom": "Laadpaal: stroomlimiet (number, A)",
+          "peblar_net_doel": "Laadpaal: net-doel custom solar (number, W)",
+          "peblar_laden": "Laadpaal: laden aan/uit (switch)",
+          "peblar_status": "Laadpaal: status (sensor)",
+          "peblar_limietbron": "Laadpaal: limietbron (sensor)",
+          "peblar_vermogen": "Laadpaal: laadvermogen (sensor, W)",
+          "net_vermogen": "Netmeter: vermogen (sensor, W, positief = import)",
+          "pv_vermogen": "Omvormer: AC-vermogen (sensor, W)",
+          "auto_laadstand": "Auto: laadstand (sensor, %)",
+          "auto_verbinding": "Auto: laadkabelstatus (sensor)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Laadplanner-opties",
+        "data": {
+          "max_stroom": "Maximale laadstroom per fase",
+          "hysterese_min": "Minimale duur van een strategie",
+          "interval_s": "Update-interval"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "strategie": {
+        "name": "Strategie",
+        "state": {
+          "nu_maximaal": "Nu maximaal",
+          "zon": "Zon",
+          "onbekend": "Onbekend"
+        }
+      }
+    },
+    "switch": {
+      "laadregeling_actief": {
+        "name": "Laadregeling actief"
+      },
+      "nu_maximaal": {
+        "name": "Nu maximaal laden"
+      }
+    }
+  }
+}

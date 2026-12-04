@@ -1,0 +1,61 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Laadplanner is already configured."
+    },
+    "error": {
+      "entiteit_onbekend": "This entity does not exist in Home Assistant."
+    },
+    "step": {
+      "user": {
+        "title": "Set up Laadplanner",
+        "description": "Choose the entities of the charger, grid meter, inverter and car. Laadplanner only reads and writes these existing entities.",
+        "data": {
+          "peblar_modus": "Charger: charging mode (select)",
+          "peblar_stroom": "Charger: current limit (number, A)",
+          "peblar_net_doel": "Charger: custom solar grid target (number, W)",
+          "peblar_laden": "Charger: charging on/off (switch)",
+          "peblar_status": "Charger: state (sensor)",
+          "peblar_limietbron": "Charger: limit source (sensor)",
+          "peblar_vermogen": "Charger: charging power (sensor, W)",
+          "net_vermogen": "Grid meter: power (sensor, W, positive = import)",
+          "pv_vermogen": "Inverter: AC power (sensor, W)",
+          "auto_laadstand": "Car: state of charge (sensor, %)",
+          "auto_verbinding": "Car: charging cable status (sensor)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Laadplanner options",
+        "data": {
+          "max_stroom": "Maximum charging current per phase",
+          "hysterese_min": "Minimum duration of a strategy",
+          "interval_s": "Update interval"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "strategie": {
+        "name": "Strategy",
+        "state": {
+          "nu_maximaal": "Charge now at maximum",
+          "zon": "Solar",
+          "onbekend": "Unknown"
+        }
+      }
+    },
+    "switch": {
+      "laadregeling_actief": {
+        "name": "Charge control active"
+      },
+      "nu_maximaal": {
+        "name": "Charge now at maximum"
+      }
+    }
+  }
+}
