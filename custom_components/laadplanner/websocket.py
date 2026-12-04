@@ -21,10 +21,11 @@ from .coordinator import LaadplannerCoordinator
 from .sessie import naar_csv, per_maand, tarief_op
 from .verloop import bereken_verloop, zon_overschot
 
-# Grafiek: tot vertrek, maar minimaal 6 en maximaal 48 uur vooruit.
+# Grafiek: tot vertrek (minimaal 6 uur, hooguit een week vooruit); zonder
+# vertrek 24 uur.
 GRAFIEK_MIN = timedelta(hours=6)
 GRAFIEK_STANDAARD = timedelta(hours=24)
-GRAFIEK_MAX = timedelta(hours=48)
+GRAFIEK_MAX = timedelta(days=7)
 MAX_SESSIES = 500
 
 

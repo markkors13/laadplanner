@@ -715,7 +715,12 @@ class LaadplannerPanel extends HTMLElement {
 
     // Tijdas.
     const uren = (t1 - t0) / 3_600_000;
-    const stap = uren <= 12 ? 2 : uren <= 30 ? (W < 500 ? 6 : 3) : W < 500 ? 12 : 6;
+    const stap =
+      uren <= 12 ? 2
+      : uren <= 30 ? (W < 500 ? 6 : 3)
+      : uren <= 54 ? (W < 500 ? 12 : 6)
+      : uren <= 120 ? (W < 500 ? 24 : 12)
+      : 24;
     const eerste = new Date(t0);
     eerste.setMinutes(0, 0, 0);
     for (let t = eerste.getTime() + 3_600_000; t < t1; t += 3_600_000) {
@@ -955,9 +960,10 @@ const CSS = `
   .kop {
     flex: none;
     display: flex; align-items: center; gap: 4px;
-    height: var(--header-height, 56px);
-    padding: 0 12px;
-    padding-top: env(safe-area-inset-top);
+    /* Ruimte voor de statusbalk (app/telefoon) komt bovenop de kophoogte. */
+    --lp-veilig-boven: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+    height: calc(var(--header-height, 56px) + var(--lp-veilig-boven));
+    padding: var(--lp-veilig-boven) 12px 0;
     background: var(--app-header-background-color, var(--primary-color));
     color: var(--app-header-text-color, #fff);
   }
