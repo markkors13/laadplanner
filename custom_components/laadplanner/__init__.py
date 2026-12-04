@@ -7,7 +7,12 @@ import logging
 import voluptuous as vol
 
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -19,8 +24,10 @@ from .const import (
     ATTR_VERTREK,
     DOMAIN,
     FASE2_ENTITEITEN,
+    FASE3_ENTITEITEN,
     SERVICE_EENMALIG_TOEVOEGEN,
     SERVICE_EENMALIG_WISSEN,
+    SERVICE_EXPORT,
     STANDAARD_ENTITEITEN,
 )
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
@@ -93,12 +100,22 @@ async def _async_eenmalig_wissen(call: ServiceCall) -> None:
     await _coordinator(call.hass).async_wis_eenmalig()
 
 
+async def _async_exporteer(call: ServiceCall) -> ServiceResponse:
+    return await _coordinator(call.hass).async_exporteer()
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Registreer de services."""
     hass.services.async_register(
         DOMAIN, SERVICE_EENMALIG_TOEVOEGEN, _async_eenmalig_toevoegen, schema=EENMALIG_SCHEMA
     )
     hass.services.async_register(DOMAIN, SERVICE_EENMALIG_WISSEN, _async_eenmalig_wissen)
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_EXPORT,
+        _async_exporteer,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     return True
 
 
@@ -114,12 +131,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) 
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> bool:
-    """Ruim de integratie op."""
+    """Ruim de integratie op; bewaar eerst de lopende sessie."""
+    await entry.runtime_data.async_bewaar_nu()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> bool:
-    """1.1 → 1.2: entiteiten voor laadstand-schatting en km-doelen toevoegen."""
+    """Nieuwe rollen aanvullen met hun standaard-entiteit.
+
+    1.1 → 1.2: laadstand-schatting en km-doelen. 1.2 → 1.3: ERE-schatting.
+    """
     if entry.version > 1:
         return False
     if entry.minor_version < 2:
@@ -128,4 +149,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry
             data.setdefault(rol, STANDAARD_ENTITEITEN[rol])
         hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
         _LOGGER.info("Laadplanner-configuratie gemigreerd naar versie 1.2")
+    if entry.minor_version < 3:
+        data = dict(entry.data)
+        for rol in FASE3_ENTITEITEN:
+            data.setdefault(rol, STANDAARD_ENTITEITEN[rol])
+        hass.config_entries.async_update_entry(entry, data=data, minor_version=3)
+        _LOGGER.info("Laadplanner-configuratie gemigreerd naar versie 1.3")
     return True

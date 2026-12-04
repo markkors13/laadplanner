@@ -1,4 +1,4 @@
-"""Sensoren: strategie, volgend vertrek, laadstand-schatting en doelplan."""
+"""Sensoren: strategie, vertrek, laadstand, doelplan en sessielogboek."""
 
 from __future__ import annotations
 
@@ -13,13 +13,16 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfEnergy
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator, LaadplannerData
 from .entity import LaadplannerEntity
 from .planner import Strategie
+from .sessie import Sessierecord, Totalen
+
+EURO = "EUR"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -75,6 +78,64 @@ def _netladen_vanaf(data: LaadplannerData) -> datetime | None:
     return None if plan_ is None else plan_.laatste_start
 
 
+def _sessie_attributen(record: Sessierecord | None) -> dict[str, Any]:
+    return {} if record is None else record.samenvatting()
+
+
+def _totaal_attributen(totaal: Totalen) -> dict[str, Any]:
+    return {
+        "kwh_zon": round(totaal.kwh_zon, 2),
+        "kwh_net": round(totaal.kwh_net, 2),
+        "pct_zon": None
+        if totaal.kwh_totaal <= 0
+        else round(totaal.kwh_zon / totaal.kwh_totaal * 100, 1),
+        "aantal_sessies": totaal.aantal,
+    }
+
+
+def _totaal_sensoren(
+    periode: str, totaal: Callable[[LaadplannerData], Totalen]
+) -> tuple[LaadplannerSensorDescription, ...]:
+    """Energie, kosten, besparing en ERE voor de lopende maand of het lopende jaar."""
+    return (
+        LaadplannerSensorDescription(
+            key=f"laadenergie_{periode}",
+            translation_key=f"laadenergie_{periode}",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=1,
+            waarde=lambda data: round(totaal(data).kwh_totaal, 3),
+            attributen=lambda data: _totaal_attributen(totaal(data)),
+        ),
+        LaadplannerSensorDescription(
+            key=f"laadkosten_{periode}",
+            translation_key=f"laadkosten_{periode}",
+            device_class=SensorDeviceClass.MONETARY,
+            native_unit_of_measurement=EURO,
+            suggested_display_precision=2,
+            waarde=lambda data: round(totaal(data).kosten_eur, 2),
+        ),
+        LaadplannerSensorDescription(
+            key=f"besparing_{periode}",
+            translation_key=f"besparing_{periode}",
+            device_class=SensorDeviceClass.MONETARY,
+            native_unit_of_measurement=EURO,
+            suggested_display_precision=2,
+            icon="mdi:piggy-bank",
+            waarde=lambda data: round(totaal(data).besparing_eur, 2),
+        ),
+        LaadplannerSensorDescription(
+            key=f"ere_{periode}",
+            translation_key=f"ere_{periode}",
+            device_class=SensorDeviceClass.MONETARY,
+            native_unit_of_measurement=EURO,
+            suggested_display_precision=2,
+            icon="mdi:leaf",
+            waarde=lambda data: round(totaal(data).ere_eur, 2),
+        ),
+    )
+
+
 SENSOREN: tuple[LaadplannerSensorDescription, ...] = (
     LaadplannerSensorDescription(
         key="strategie",
@@ -118,6 +179,72 @@ SENSOREN: tuple[LaadplannerSensorDescription, ...] = (
         icon="mdi:transmission-tower-import",
         waarde=_netladen_vanaf,
     ),
+    LaadplannerSensorDescription(
+        key="laadvermogen_zon",
+        translation_key="laadvermogen_zon",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
+        icon="mdi:solar-power",
+        waarde=lambda data: round(data.vermogen_zon_w),
+    ),
+    LaadplannerSensorDescription(
+        key="laadvermogen_net",
+        translation_key="laadvermogen_net",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
+        icon="mdi:transmission-tower",
+        waarde=lambda data: round(data.vermogen_net_w),
+    ),
+    LaadplannerSensorDescription(
+        key="laadenergie_zon",
+        translation_key="laadenergie_zon",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        icon="mdi:solar-power",
+        waarde=lambda data: round(data.energie_zon_kwh, 3),
+    ),
+    LaadplannerSensorDescription(
+        key="laadenergie_net",
+        translation_key="laadenergie_net",
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        icon="mdi:transmission-tower",
+        waarde=lambda data: round(data.energie_net_kwh, 3),
+    ),
+    LaadplannerSensorDescription(
+        key="lopende_sessie",
+        translation_key="lopende_sessie",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        icon="mdi:ev-station",
+        waarde=lambda data: None
+        if data.lopende_sessie is None
+        else round(data.lopende_sessie.kwh_totaal, 3),
+        attributen=lambda data: _sessie_attributen(data.lopende_sessie),
+    ),
+    LaadplannerSensorDescription(
+        key="laatste_sessie",
+        translation_key="laatste_sessie",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        icon="mdi:history",
+        waarde=lambda data: None
+        if data.laatste_sessie is None
+        else round(data.laatste_sessie.kwh_totaal, 3),
+        attributen=lambda data: _sessie_attributen(data.laatste_sessie),
+    ),
+    *_totaal_sensoren("maand", lambda data: data.totaal_maand),
+    *_totaal_sensoren("jaar", lambda data: data.totaal_jaar),
 )
 
 

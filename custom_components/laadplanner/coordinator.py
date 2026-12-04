@@ -9,7 +9,13 @@ from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfPower,
+)
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
@@ -31,6 +37,7 @@ from .const import (
     CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
     CONF_CAPACITEIT_KWH,
+    CONF_ERE,
     CONF_HYSTERESE_MIN,
     CONF_INTERVAL_S,
     CONF_MARGE_MIN,
@@ -49,7 +56,10 @@ from .const import (
     CONF_POLL_MIN,
     CONF_PV_VERMOGEN,
     CONF_RENDEMENT_PCT,
+    CONF_TARIEVEN,
     DOMAIN,
+    EVENT_SESSIE,
+    EXPORT_BESTAND,
     MELDING_MODBUS,
     MELDING_ONBEREIKBAAR,
     MELDING_ONHAALBAAR,
@@ -90,6 +100,19 @@ from .schatting import (
     schat_laadstand,
     voeg_tellermeting_toe,
     werk_anker_bij,
+)
+from .sessie import (
+    MAX_GAT,
+    STANDAARD_TARIEVEN,
+    ActieveSessie,
+    Sessierecord,
+    Tarief,
+    Totalen,
+    bereken_totalen,
+    maak_record,
+    naar_csv,
+    periode_start,
+    sluit_af,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -138,6 +161,14 @@ class LaadplannerData:
     laadstand_gemeten_op: datetime | None
     laadstand_verouderd: bool
     vertrek: Vertrek | None
+    vermogen_zon_w: float = 0.0
+    vermogen_net_w: float = 0.0
+    lopende_sessie: Sessierecord | None = None
+    totaal_maand: Totalen = Totalen()
+    totaal_jaar: Totalen = Totalen()
+    laatste_sessie: Sessierecord | None = None
+    energie_zon_kwh: float = 0.0
+    energie_net_kwh: float = 0.0
 
 
 class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
@@ -172,6 +203,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
         self.eenmalig: list[EenmaligDoel] = []
         self.anker: Anker | None = None
+        self.sessies: list[Sessierecord] = []
+        self.actieve_sessie: ActieveSessie | None = None
+        # Oplopende tellers voor het Energy-dashboard.
+        self.energie_zon_kwh = 0.0
+        self.energie_net_kwh = 0.0
 
     # -- opslag -------------------------------------------------------------
 
@@ -190,6 +226,14 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             if (doel := EenmaligDoel.van_dict(item)) is not None
         ]
         self.anker = Anker.van_dict(data.get("anker"))
+        self.sessies = [
+            record
+            for item in data.get("sessies", [])
+            if (record := Sessierecord.van_dict(item)) is not None
+        ]
+        self.actieve_sessie = ActieveSessie.van_dict(data.get("actieve_sessie"))
+        self.energie_zon_kwh = float(data.get("energie_zon_kwh", 0.0))
+        self.energie_net_kwh = float(data.get("energie_net_kwh", 0.0))
 
     @callback
     def _opslag_data(self) -> dict[str, Any]:
@@ -198,11 +242,22 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             "voorverwarmen_min": self.voorverwarmen_min,
             "eenmalig": [doel.naar_dict() for doel in self.eenmalig],
             "anker": None if self.anker is None else self.anker.naar_dict(),
+            "sessies": [record.naar_dict() for record in self.sessies],
+            "actieve_sessie": None
+            if self.actieve_sessie is None
+            else self.actieve_sessie.naar_dict(),
+            "energie_zon_kwh": self.energie_zon_kwh,
+            "energie_net_kwh": self.energie_net_kwh,
         }
 
     @callback
-    def _bewaar(self) -> None:
-        self._store.async_delay_save(self._opslag_data, 5)
+    def _bewaar(self, vertraging: float = 5) -> None:
+        """Bewaar later; een eerder geplande schrijfactie gaat voor."""
+        self._store.async_delay_save(self._opslag_data, vertraging)
+
+    async def async_bewaar_nu(self) -> None:
+        """Direct bewaren, bijvoorbeeld bij herladen van de integratie."""
+        await self._store.async_save(self._opslag_data())
 
     # -- configuratie -------------------------------------------------------
 
@@ -223,6 +278,15 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
     @property
     def rendement(self) -> float:
         return float(self._optie(CONF_RENDEMENT_PCT, STANDAARD_RENDEMENT_PCT)) / 100
+
+    @property
+    def tarieven(self) -> list[Tarief]:
+        tarieven = [
+            tarief
+            for item in self._optie(CONF_TARIEVEN, [])
+            if (tarief := Tarief.van_dict(item)) is not None
+        ]
+        return tarieven or list(STANDAARD_TARIEVEN)
 
     def _planner_config(self) -> PlannerConfig:
         return PlannerConfig(
@@ -253,6 +317,17 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             return float(waarde)
         except ValueError:
             return None
+
+    def _vermogen_w(self, conf: str) -> float | None:
+        """Vermogen in W, ook als de sensor kW meldt."""
+        waarde = self._getal(conf)
+        if waarde is None:
+            return None
+        entity_id = self._entiteit(conf)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is not None and state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfPower.KILO_WATT:
+            return waarde * 1000
+        return waarde
 
     def _toestand(self) -> PeblarToestand:
         laden = self._state(CONF_PEBLAR_LADEN)
@@ -371,6 +446,20 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._bewaar()
         await self.async_refresh()
 
+    async def async_exporteer(self) -> dict[str, Any]:
+        """Schrijf alle afgesloten sessies naar een CSV in de config-map."""
+        pad = self.hass.config.path(EXPORT_BESTAND)
+        inhoud = naar_csv(self.sessies, dt_util.get_default_time_zone())
+
+        def _schrijf() -> None:
+            # BOM, zodat Excel de tekens als UTF-8 leest.
+            with open(pad, "w", encoding="utf-8-sig", newline="") as bestand:
+                bestand.write(inhoud)
+
+        await self.hass.async_add_executor_job(_schrijf)
+        _LOGGER.info("%d sessies geëxporteerd naar %s", len(self.sessies), pad)
+        return {"pad": pad, "aantal": len(self.sessies)}
+
     # -- cyclus -------------------------------------------------------------
 
     def _bijwerken_bereikbaarheid(self, beschikbaar: bool, nu: datetime) -> None:
@@ -421,6 +510,75 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             timedelta(hours=VEROUDERD_NA_UUR),
         )
         return geschat, gemeten, gemeten_op, verouderd
+
+    def _bijwerken_sessie(
+        self,
+        nu: datetime,
+        status: str | None,
+        aangesloten: bool,
+        laadstand_begin: float | None,
+        gemeten: float | None,
+        gemeten_op: datetime | None,
+    ) -> None:
+        """Sessie openen, bijwerken of afsluiten. Onbekende status: niets doen."""
+        if status is None:
+            return
+        laad_w = self._vermogen_w(CONF_PEBLAR_VERMOGEN)
+        p1_w = self._vermogen_w(CONF_NET_VERMOGEN)
+        teller = self._getal(CONF_PEBLAR_ENERGIE_TOTAAL)
+        ere = self._getal(CONF_ERE)
+        sessie = self.actieve_sessie
+
+        if aangesloten:
+            if sessie is None:
+                sessie = self.actieve_sessie = ActieveSessie(
+                    start=nu, laadstand_begin=laadstand_begin
+                )
+                _LOGGER.info("Laadsessie gestart")
+            self._tel_op(*sessie.verwerk(nu, laad_w, p1_w, teller, ere))
+            self._bewaar(60)
+            return
+
+        if sessie is None:
+            return
+        if (
+            sessie.vorige is not None
+            and dt_util.as_utc(nu) - dt_util.as_utc(sessie.vorige.tijd) > MAX_GAT
+        ):
+            # Losgekoppeld terwijl HA uit stond: einde = laatste meting.
+            einde = sessie.vorige.tijd
+        else:
+            einde = nu
+            self._tel_op(*sessie.verwerk(nu, 0.0, p1_w, teller, ere))
+        record = sluit_af(
+            sessie,
+            einde,
+            gemeten,
+            gemeten_op,
+            self.tarieven,
+            dt_util.get_default_time_zone(),
+        )
+        self.actieve_sessie = None
+        if record is not None:
+            self.sessies.append(record)
+            samenvatting = record.samenvatting()
+            _LOGGER.info("Laadsessie afgesloten: %s", samenvatting)
+            self.hass.bus.async_fire(EVENT_SESSIE, samenvatting)
+        else:
+            _LOGGER.info("Laadsessie zonder laden; niet bewaard")
+        self._bewaar()
+
+    def _tel_op(self, kwh_zon: float, kwh_net: float) -> None:
+        self.energie_zon_kwh += kwh_zon
+        self.energie_net_kwh += kwh_net
+
+    def _totalen(self, nu: datetime, lopend: Sessierecord | None) -> tuple[Totalen, Totalen]:
+        tijdzone = dt_util.get_default_time_zone()
+        records = [*self.sessies, lopend] if lopend is not None else self.sessies
+        return (
+            bereken_totalen(records, periode_start(nu, tijdzone, "maand")),
+            bereken_totalen(records, periode_start(nu, tijdzone, "jaar")),
+        )
 
     async def _async_poll_auto(self, nu: datetime, status: str | None) -> None:
         """Ververs de Polestar-sensoren tijdens het laden, nooit daarbuiten."""
@@ -500,6 +658,23 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self._bewaar()
 
         geschat, gemeten, gemeten_op, verouderd = self._bijwerken_schatting(nu, aangesloten)
+        self._bijwerken_sessie(nu, status, aangesloten, geschat, gemeten, gemeten_op)
+        lopend = (
+            None
+            if self.actieve_sessie is None
+            else maak_record(
+                self.actieve_sessie,
+                nu,
+                gemeten,
+                gemeten_op,
+                self.tarieven,
+                dt_util.get_default_time_zone(),
+            )
+        )
+        totaal_maand, totaal_jaar = self._totalen(nu, lopend)
+        zon_w, net_w = (
+            (0.0, 0.0) if self.actieve_sessie is None else self.actieve_sessie.vermogen
+        )
         vertrek = volgend_vertrek(
             nu,
             self.doelen[DoelBron.WERKDAGEN],
@@ -546,6 +721,14 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             laadstand_gemeten_op=gemeten_op,
             laadstand_verouderd=verouderd,
             vertrek=vertrek,
+            vermogen_zon_w=zon_w,
+            vermogen_net_w=net_w,
+            lopende_sessie=lopend,
+            totaal_maand=totaal_maand,
+            totaal_jaar=totaal_jaar,
+            laatste_sessie=self.sessies[-1] if self.sessies else None,
+            energie_zon_kwh=self.energie_zon_kwh,
+            energie_net_kwh=self.energie_net_kwh,
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -14,6 +15,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, selector
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_AUTO_BEREIK_VOL,
@@ -21,6 +23,7 @@ from .const import (
     CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_VERBINDING,
     CONF_CAPACITEIT_KWH,
+    CONF_ERE,
     CONF_HYSTERESE_MIN,
     CONF_INTERVAL_S,
     CONF_MARGE_MIN,
@@ -39,6 +42,7 @@ from .const import (
     CONF_PEBLAR_STROOM,
     CONF_PEBLAR_VERMOGEN,
     CONF_PV_VERMOGEN,
+    CONF_TARIEVEN,
     DOMAIN,
     MAX_STROOM,
     MIN_STROOM,
@@ -53,6 +57,7 @@ from .const import (
     STANDAARD_POLL_MIN,
     STANDAARD_RENDEMENT_PCT,
 )
+from .sessie import STANDAARD_TARIEVEN, Tarief, tarief_op
 
 # (rol, domein, verplicht)
 ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
@@ -70,6 +75,7 @@ ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
     (CONF_PEBLAR_ENERGIE_TOTAAL, "sensor", False),
     (CONF_AUTO_LAATST_BIJGEWERKT, "sensor", False),
     (CONF_AUTO_BEREIK_VOL, "sensor", False),
+    (CONF_ERE, "sensor", False),
 ]
 
 
@@ -161,7 +167,7 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Kies de entiteiten van laadpaal, netmeter, omvormer en auto."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -190,14 +196,57 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
         return LaadplannerOptionsFlow()
 
 
+TARIEF_INGANG = "ingang"
+TARIEF_NET = "net"
+TARIEF_VERGOEDING = "teruglever_vergoeding"
+TARIEF_KOSTEN = "teruglever_kosten"
+
+
+def _euro_per_kwh() -> selector.NumberSelector:
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0, max=2, step="any", unit_of_measurement="€/kWh",
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
+TARIEF_SCHEMA = vol.Schema(
+    {
+        vol.Required(TARIEF_INGANG): selector.DateSelector(),
+        vol.Required(TARIEF_NET): _euro_per_kwh(),
+        vol.Required(TARIEF_VERGOEDING): _euro_per_kwh(),
+        vol.Required(TARIEF_KOSTEN): _euro_per_kwh(),
+    }
+)
+
+
+def _tarieven(opties: dict[str, Any]) -> list[Tarief]:
+    tarieven = [
+        tarief
+        for item in opties.get(CONF_TARIEVEN, [])
+        if (tarief := Tarief.van_dict(item)) is not None
+    ]
+    return tarieven or list(STANDAARD_TARIEVEN)
+
+
 class LaadplannerOptionsFlow(OptionsFlowWithReload):
-    """Instellingen die later kunnen veranderen."""
+    """Instellingen en tarieven die later kunnen veranderen."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["instellingen", "tarief"])
+
+    async def async_step_instellingen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
-            opties: dict[str, Any] = {}
+            opties: dict[str, Any] = {
+                sleutel: waarde
+                for sleutel, waarde in self.config_entry.options.items()
+                if sleutel == CONF_TARIEVEN
+            }
             for sleutel, waarde in user_input.items():
                 if sleutel == CONF_NETBLOK:
                     opties[sleutel] = waarde
@@ -214,6 +263,45 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
         ):
             huidig[CONF_NETBLOK] = STANDAARD_NETBLOK
         return self.async_show_form(
-            step_id="init",
+            step_id="instellingen",
             data_schema=self.add_suggested_values_to_schema(OPTIES_SCHEMA, huidig),
+        )
+
+    async def async_step_tarief(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Tarief toevoegen of wijzigen; een bestaande ingangsdatum wordt vervangen."""
+        tarieven = _tarieven(dict(self.config_entry.options))
+        if user_input is not None:
+            nieuw = Tarief(
+                ingang=date.fromisoformat(str(user_input[TARIEF_INGANG])),
+                net=float(user_input[TARIEF_NET]),
+                teruglever_vergoeding=float(user_input[TARIEF_VERGOEDING]),
+                teruglever_kosten=float(user_input[TARIEF_KOSTEN]),
+            )
+            lijst = sorted(
+                [t for t in tarieven if t.ingang != nieuw.ingang] + [nieuw],
+                key=lambda t: t.ingang,
+            )
+            opties = dict(self.config_entry.options)
+            opties[CONF_TARIEVEN] = [t.naar_dict() for t in lijst]
+            return self.async_create_entry(data=opties)
+
+        geldend = tarief_op(tarieven, dt_util.now().date())
+        overzicht = "\n".join(
+            f"- {t.ingang.isoformat()}: net € {t.net:.5f}, zon netto € {t.zon_netto:.5f}"
+            for t in sorted(tarieven, key=lambda t: t.ingang)
+        )
+        return self.async_show_form(
+            step_id="tarief",
+            data_schema=self.add_suggested_values_to_schema(
+                TARIEF_SCHEMA,
+                {
+                    TARIEF_INGANG: dt_util.now().date().isoformat(),
+                    TARIEF_NET: geldend.net,
+                    TARIEF_VERGOEDING: geldend.teruglever_vergoeding,
+                    TARIEF_KOSTEN: geldend.teruglever_kosten,
+                },
+            ),
+            description_placeholders={"tarieven": overzicht},
         )

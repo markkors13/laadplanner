@@ -24,6 +24,8 @@ CONF_AUTO_VERBINDING = "auto_verbinding"
 CONF_PEBLAR_ENERGIE_TOTAAL = "peblar_energie_totaal"
 CONF_AUTO_LAATST_BIJGEWERKT = "auto_laatst_bijgewerkt"
 CONF_AUTO_BEREIK_VOL = "auto_bereik_vol"
+# Sinds fase 3 (minor version 3).
+CONF_ERE = "ere_schatting"
 
 # Standaardwaarden, gecontroleerd in Home Assistant op 2026-12-04.
 STANDAARD_ENTITEITEN: dict[str, str] = {
@@ -41,6 +43,7 @@ STANDAARD_ENTITEITEN: dict[str, str] = {
     CONF_PEBLAR_ENERGIE_TOTAAL: "sensor.buiten_peblar_ev_charger_lifetime_energy",
     CONF_AUTO_LAATST_BIJGEWERKT: "sensor.polestar_last_updated_battery_data",
     CONF_AUTO_BEREIK_VOL: "sensor.polestar_estimate_full_charge_range",
+    CONF_ERE: "sensor.buiten_peblar_business_estimated_session_ere_payout",
 }
 
 # Rollen die in fase 2 zijn toegevoegd; de migratie vult ze aan.
@@ -49,6 +52,7 @@ FASE2_ENTITEITEN = (
     CONF_AUTO_LAATST_BIJGEWERKT,
     CONF_AUTO_BEREIK_VOL,
 )
+FASE3_ENTITEITEN = (CONF_ERE,)
 
 # Opties (entry.options).
 CONF_MAX_STROOM = "max_stroom"
@@ -60,6 +64,8 @@ CONF_RENDEMENT_PCT = "rendement_pct"
 CONF_MARGE_MIN = "marge_min"
 CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
+# Lijst van tarieven met ingangsdatum (zie sessie.Tarief).
+CONF_TARIEVEN = "tarieven"
 
 STANDAARD_MAX_STROOM = 16
 STANDAARD_HYSTERESE_MIN = 5
@@ -105,6 +111,9 @@ OPSLAG_VERSIE = 1
 
 SERVICE_EENMALIG_TOEVOEGEN = "eenmalig_doel_toevoegen"
 SERVICE_EENMALIG_WISSEN = "eenmalige_doelen_wissen"
+SERVICE_EXPORT = "export_sessies"
+EXPORT_BESTAND = "laadplanner_sessies.csv"
+EVENT_SESSIE = f"{DOMAIN}_sessie"
 ATTR_VERTREK = "vertrek"
 ATTR_LAADSTAND = "laadstand"
 ATTR_AFSTAND_KM = "afstand_km"

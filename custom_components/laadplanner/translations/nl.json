@@ -24,7 +24,8 @@
           "auto_laadstand": "Auto: laadstand (sensor, %)",
           "auto_verbinding": "Auto: laadkabelstatus (sensor)",
           "auto_laatst_bijgewerkt": "Auto: tijdstip laatste accumeting (sensor)",
-          "auto_bereik_vol": "Auto: bereik bij volle accu (sensor, km)"
+          "auto_bereik_vol": "Auto: bereik bij volle accu (sensor, km)",
+          "ere_schatting": "Joulo: geschatte ERE-opbrengst sessie (sensor, EUR)"
         }
       }
     }
@@ -33,6 +34,13 @@
     "step": {
       "init": {
         "title": "Laadplanner-opties",
+        "menu_options": {
+          "instellingen": "Instellingen",
+          "tarief": "Tarief toevoegen of wijzigen"
+        }
+      },
+      "instellingen": {
+        "title": "Laadplanner-instellingen",
         "data": {
           "capaciteit_kwh": "Accucapaciteit",
           "max_vermogen_kw": "Maximaal laadvermogen",
@@ -43,6 +51,21 @@
           "max_stroom": "Maximale laadstroom per fase",
           "hysterese_min": "Minimale duur van een strategie",
           "interval_s": "Update-interval"
+        }
+      },
+      "tarief": {
+        "title": "Tarief",
+        "description": "Tarieven per kWh vanaf een ingangsdatum. Een sessie krijgt het tarief van de dag waarop ze begon; afgesloten sessies veranderen niet meer. Een bestaande ingangsdatum wordt overschreven.\n\nHuidige tarieven:\n{tarieven}",
+        "data": {
+          "ingang": "Ingangsdatum",
+          "net": "Stroom van het net",
+          "teruglever_vergoeding": "Terugleververgoeding",
+          "teruglever_kosten": "Terugleverkosten"
+        },
+        "data_description": {
+          "net": "All-in prijs per kWh, inclusief belasting.",
+          "teruglever_vergoeding": "Wat je per teruggeleverde kWh krijgt.",
+          "teruglever_kosten": "Wat je per teruggeleverde kWh betaalt. Zon in de auto kost vergoeding min kosten."
         }
       }
     }
@@ -82,6 +105,48 @@
       },
       "netladen_vanaf": {
         "name": "Netladen vanaf"
+      },
+      "laadvermogen_zon": {
+        "name": "Laadvermogen zon"
+      },
+      "laadvermogen_net": {
+        "name": "Laadvermogen net"
+      },
+      "laadenergie_zon": {
+        "name": "Laadenergie zon"
+      },
+      "laadenergie_net": {
+        "name": "Laadenergie net"
+      },
+      "lopende_sessie": {
+        "name": "Lopende sessie"
+      },
+      "laatste_sessie": {
+        "name": "Laatste sessie"
+      },
+      "laadenergie_maand": {
+        "name": "Laadenergie deze maand"
+      },
+      "laadkosten_maand": {
+        "name": "Laadkosten deze maand"
+      },
+      "besparing_maand": {
+        "name": "Besparing deze maand"
+      },
+      "ere_maand": {
+        "name": "ERE deze maand"
+      },
+      "laadenergie_jaar": {
+        "name": "Laadenergie dit jaar"
+      },
+      "laadkosten_jaar": {
+        "name": "Laadkosten dit jaar"
+      },
+      "besparing_jaar": {
+        "name": "Besparing dit jaar"
+      },
+      "ere_jaar": {
+        "name": "ERE dit jaar"
       }
     },
     "switch": {
@@ -129,6 +194,10 @@
     "eenmalige_doelen_wissen": {
       "name": "Eenmalige doelen wissen",
       "description": "Verwijdert alle eenmalige laaddoelen."
+    },
+    "export_sessies": {
+      "name": "Sessies exporteren",
+      "description": "Schrijft alle afgesloten laadsessies naar laadplanner_sessies.csv in de config-map."
     }
   },
   "exceptions": {

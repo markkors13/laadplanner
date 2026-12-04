@@ -31,6 +31,6 @@ class LaadplannerEntity(CoordinatorEntity[LaadplannerCoordinator]):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry_id)},
             name="Laadplanner",
-            manufacturer="Laadplanner",
+            manufacturer="Mark Kors",
             entry_type=DeviceEntryType.SERVICE,
         )

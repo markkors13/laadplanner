@@ -45,6 +45,35 @@ recente tellerstanden opgezocht, zodat een late cloudmeting niet dubbel telt.
 Zonder laadkabel geldt de laatste meting. Tijdens het laden worden de
 Polestar-sensoren elke 15 min ververst (instelbaar, 0 = uit), daarbuiten nooit.
 
+## Sessielogboek
+
+Een sessie loopt van aansluiten tot loskoppelen en wordt bij het einde één
+record in de opslag, plus het event `laadplanner_sessie` met alle velden.
+
+- **Zon/net**: elke cyclus net = min(max(P1-import, 0), laadvermogen) en
+  zon = laadvermogen − net, opgeteld tot kWh. Zonnestroom gaat dus eerst naar
+  het huis. Ontbreekt de P1-waarde, dan telt het als net en krijgt de sessie
+  `splitsing_onvolledig`.
+- **Kosten** = kWh net × nettarief + kWh zon × (terugleververgoeding −
+  terugleverkosten). Tarieven hebben een ingangsdatum (opties → Tarief); een
+  sessie krijgt het tarief van haar startdag en verandert daarna niet meer.
+  Standaard vanaf 1-1-2027: net € 0,26347, vergoeding € 0,07630, kosten
+  € 0,03624 (zon netto € 0,04006).
+- **Besparing** = wat alles van het net gekost had min de werkelijke kosten.
+- **Bijgeladen** = laatste Polestar-meting bij loskoppelen − (geschatte)
+  laadstand bij aansluiten; `eind_verouderd` als die meting van vóór het einde
+  van het laden is.
+- **ERE** = hoogste Joulo-schatting in de sessie. Joulo toont bij aansluiten
+  kort nog het bedrag van de vorige sessie; waarden tellen pas na de reset
+  naar 0.
+- **Controle**: de geïntegreerde kWh tegen de energieteller van de Peblar;
+  `controle_afwijking` bij meer dan 5 % verschil.
+- Een herstart of herladen hervat de lopende sessie uit de opslag. Is de auto
+  losgekoppeld terwijl HA uit stond, dan eindigt de sessie bij de laatste
+  meting. Sessies onder 0,05 kWh worden niet bewaard.
+- `laadplanner.export_sessies` schrijft alle sessies naar
+  `config/laadplanner_sessies.csv` (puntkomma, decimale komma, voor Excel).
+
 ## Entiteiten
 
 Alle entiteiten horen bij het apparaat "Laadplanner". De entity-id's liggen vast,
@@ -63,12 +92,22 @@ ongeacht de taal van Home Assistant.
 | `sensor.laadplanner_geschatte_laadstand` | Schatting, met laatste meting als attribuut |
 | `sensor.laadplanner_benodigde_energie` | kWh tot doel, netzijde |
 | `sensor.laadplanner_netladen_vanaf` | Laatste starttijd netladen |
+| `sensor.laadplanner_laadvermogen_zon`, `…_net` | Huidig laadvermogen per bron (W) |
+| `sensor.laadplanner_laadenergie_zon`, `…_net` | Oplopende kWh per bron, voor het Energy-dashboard |
+| `sensor.laadplanner_lopende_sessie` | kWh van de lopende sessie, details als attributen |
+| `sensor.laadplanner_laatste_sessie` | kWh van de laatste sessie, details als attributen |
+| `sensor.laadplanner_laadenergie_maand`, `…_jaar` | kWh deze maand / dit jaar (zon, net, % zon als attribuut) |
+| `sensor.laadplanner_laadkosten_maand`, `…_jaar` | Kosten in € |
+| `sensor.laadplanner_besparing_maand`, `…_jaar` | Besparing t.o.v. alles van het net |
+| `sensor.laadplanner_ere_maand`, `…_jaar` | Geschatte ERE-opbrengst |
 
-Doelen, eenmalige doelen en het anker staan in de opslag van de integratie
-(`.storage/laadplanner`) en overleven een herstart.
+Doelen, eenmalige doelen, het anker, de sessies en de lopende sessie staan in
+de opslag van de integratie (`.storage/laadplanner`) en overleven een herstart.
 
-In de options flow: accucapaciteit, max. laadvermogen, laadrendement, marge,
-pollinterval, netblok-schedule, max. stroom, hysterese en update-interval.
+De opties hebben twee onderdelen. Instellingen: accucapaciteit, max.
+laadvermogen, laadrendement, marge, pollinterval, netblok-schedule, max.
+stroom, hysterese en update-interval. Tarief: een tarief toevoegen met
+ingangsdatum, of een bestaande datum overschrijven.
 
 ## Veiligheid
 
@@ -88,7 +127,8 @@ eerst naast EVCC vergelijken.
 Via HACS als custom repository, of kopieer `custom_components/laadplanner`
 naar de `config/custom_components`-map van Home Assistant en herstart. Voeg
 daarna de integratie "Laadplanner" toe; de bekende entity-id's staan al
-ingevuld. Een bestaande installatie uit fase 1 wordt automatisch gemigreerd.
+ingevuld. Een bestaande installatie uit fase 1 of 2 wordt automatisch
+gemigreerd (de ERE-sensor van Joulo wordt dan aangevuld).
 
 Voor netblokken: maak een schedule-helper aan met de tijdsblokken waarin van
 het net geladen mag worden, en kies die in de opties van de Laadplanner.
@@ -103,4 +143,4 @@ py -3.14 -m venv .venv
 ```
 
 De unit-tests dekken de pure modules (`planner.py`, `doelen.py`,
-`schatting.py`, `actuator.py`) en hebben Home Assistant niet nodig.
+`schatting.py`, `sessie.py`, `actuator.py`) en hebben Home Assistant niet nodig.

@@ -24,7 +24,8 @@
           "auto_laadstand": "Car: state of charge (sensor, %)",
           "auto_verbinding": "Car: charging cable status (sensor)",
           "auto_laatst_bijgewerkt": "Car: time of last battery reading (sensor)",
-          "auto_bereik_vol": "Car: range at full battery (sensor, km)"
+          "auto_bereik_vol": "Car: range at full battery (sensor, km)",
+          "ere_schatting": "Joulo: estimated session ERE payout (sensor, EUR)"
         }
       }
     }
@@ -33,6 +34,13 @@
     "step": {
       "init": {
         "title": "Laadplanner options",
+        "menu_options": {
+          "instellingen": "Settings",
+          "tarief": "Add or change tariff"
+        }
+      },
+      "instellingen": {
+        "title": "Laadplanner settings",
         "data": {
           "capaciteit_kwh": "Battery capacity",
           "max_vermogen_kw": "Maximum charging power",
@@ -43,6 +51,21 @@
           "max_stroom": "Maximum charging current per phase",
           "hysterese_min": "Minimum duration of a strategy",
           "interval_s": "Update interval"
+        }
+      },
+      "tarief": {
+        "title": "Tariff",
+        "description": "Prices per kWh from a start date. A session uses the tariff of the day it started; closed sessions never change. An existing start date is overwritten.\n\nCurrent tariffs:\n{tarieven}",
+        "data": {
+          "ingang": "Start date",
+          "net": "Grid electricity",
+          "teruglever_vergoeding": "Feed-in compensation",
+          "teruglever_kosten": "Feed-in costs"
+        },
+        "data_description": {
+          "net": "All-in price per kWh, including taxes.",
+          "teruglever_vergoeding": "What you receive per kWh fed back.",
+          "teruglever_kosten": "What you pay per kWh fed back. Solar in the car costs compensation minus costs."
         }
       }
     }
@@ -82,6 +105,48 @@
       },
       "netladen_vanaf": {
         "name": "Grid charging from"
+      },
+      "laadvermogen_zon": {
+        "name": "Charging power solar"
+      },
+      "laadvermogen_net": {
+        "name": "Charging power grid"
+      },
+      "laadenergie_zon": {
+        "name": "Charging energy solar"
+      },
+      "laadenergie_net": {
+        "name": "Charging energy grid"
+      },
+      "lopende_sessie": {
+        "name": "Current session"
+      },
+      "laatste_sessie": {
+        "name": "Last session"
+      },
+      "laadenergie_maand": {
+        "name": "Charging energy this month"
+      },
+      "laadkosten_maand": {
+        "name": "Charging costs this month"
+      },
+      "besparing_maand": {
+        "name": "Savings this month"
+      },
+      "ere_maand": {
+        "name": "ERE this month"
+      },
+      "laadenergie_jaar": {
+        "name": "Charging energy this year"
+      },
+      "laadkosten_jaar": {
+        "name": "Charging costs this year"
+      },
+      "besparing_jaar": {
+        "name": "Savings this year"
+      },
+      "ere_jaar": {
+        "name": "ERE this year"
       }
     },
     "switch": {
@@ -129,6 +194,10 @@
     "eenmalige_doelen_wissen": {
       "name": "Clear one-off targets",
       "description": "Removes all one-off charging targets."
+    },
+    "export_sessies": {
+      "name": "Export sessions",
+      "description": "Writes all closed charging sessions to laadplanner_sessies.csv in the config folder."
     }
   },
   "exceptions": {
