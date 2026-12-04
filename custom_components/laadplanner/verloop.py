@@ -1,8 +1,9 @@
 """Verwacht laadverloop tot vertrek, voor de grafiek in het paneel.
 
 Pure Python zonder Home Assistant. Simuleert in stappen: zon-overschot zolang
-de auto nog geen netladen nodig heeft, vanaf de laatste starttijd vol
-vermogen tot het doel, en nooit boven de laadlimiet van de auto.
+de auto onder zijn laadlimiet zit (ook boven het doel), vanaf de laatste
+starttijd aangevuld van het net tot precies het doel, en nooit boven de
+laadlimiet van de auto.
 """
 
 from __future__ import annotations
@@ -77,8 +78,14 @@ def bereken_verloop(
                 net = max_laad_kw - zon
         punten.append(Punt(tijd, round(soc, 2), round(zon, 3), round(net, 3)))
         uren = min(stap, max(eind - tijd, timedelta(0))).total_seconds() / 3600
+        per_kw = uren * rendement / capaciteit_kwh * 100
         if zon + net > 0:
-            soc = min(soc + (zon + net) * uren * rendement / capaciteit_kwh * 100, limiet)
+            voor = soc
+            soc += zon * per_kw
+            if net > 0 and doel is not None:
+                # Netladen stopt halverwege de stap zodra het doel bereikt is.
+                soc = min(soc + net * per_kw, max(doel, soc))
+            soc = min(soc, max(limiet, voor))
         if uren == 0:
             break
         tijd += stap

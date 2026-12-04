@@ -59,6 +59,24 @@ const fmt = (waarde, decimalen = 0) => {
   if (n === null) return "–";
   return n.toLocaleString("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
 };
+// Zet `html` in `doel`, maar vervang alleen de kaarten die echt anders zijn.
+// Zo blijven scrollpositie, hover en ongewijzigde onderdelen rustig staan.
+const vervang = (doel, html) => {
+  if (doel._html === html) return;
+  doel._html = html;
+  const sjabloon = document.createElement("template");
+  sjabloon.innerHTML = html;
+  const nieuw = [...sjabloon.content.children];
+  const oud = [...doel.children];
+  if (nieuw.length !== oud.length) {
+    doel.replaceChildren(...nieuw);
+    return;
+  }
+  nieuw.forEach((element, i) => {
+    if (!oud[i].isEqualNode(element)) oud[i].replaceWith(element);
+  });
+};
+
 const euro = (waarde) => (getal(waarde) === null ? "–" : `€ ${fmt(waarde, 2)}`);
 
 class LaadplannerPanel extends HTMLElement {
@@ -72,6 +90,7 @@ class LaadplannerPanel extends HTMLElement {
     this._sleutel = "";
     this._uitgesteld = false;
     this._sessiesTonen = 20;
+    this._grafiekBreedte = 340;
     this._doelSoort = "laadstand";
     this._bezig = new Set();
   }
@@ -114,7 +133,14 @@ class LaadplannerPanel extends HTMLElement {
 
   connectedCallback() {
     this._timer = setInterval(() => this._laad(), VERVERS_MS);
-    this._resize = new ResizeObserver(() => this._tekenGrafieken());
+    // Alleen bij een andere breedte opnieuw tekenen (grafieken schalen mee).
+    this._resize = new ResizeObserver(() => {
+      const breedte = this._main?.clientWidth;
+      if (breedte && breedte !== this._mainBreedte) {
+        this._mainBreedte = breedte;
+        this._render();
+      }
+    });
     if (this._main) this._resize.observe(this._main);
     if (this._hass && this._main) this._laad();
   }
@@ -220,6 +246,9 @@ class LaadplannerPanel extends HTMLElement {
       await this._hass.callService(domein, dienst, data);
     } catch (err) {
       this._melding(err?.message || String(err));
+      // Schakelaars en schuiven terugzetten naar de echte stand.
+      this._main._html = null;
+      this._main.replaceChildren();
     } finally {
       if (sleutel) this._bezig.delete(sleutel);
       this._render();
@@ -355,10 +384,10 @@ class LaadplannerPanel extends HTMLElement {
       return;
     }
     this._uitgesteld = false;
-    this._tabs.innerHTML = TABS.map(
+    vervang(this._tabs, TABS.map(
       ([id, naam]) =>
         `<button role="tab" aria-selected="${id === this._tab}" class="${id === this._tab ? "actief" : ""}" data-actie="tab" data-waarde="${id}">${naam}</button>`,
-    ).join("");
+    ).join(""));
     const inhoud = {
       status: () => this._status(),
       plan: () => this._plan(),
@@ -369,18 +398,17 @@ class LaadplannerPanel extends HTMLElement {
       ? `<div class="kaart waarschuwing">Gegevens laden mislukt: ${esc(this._fout)} <button class="link" data-actie="vernieuw">Opnieuw</button></div>`
       : "";
     if (!this._st(E.strategie)) {
-      this._main.innerHTML = `<div class="kaart">De Laadplanner-integratie is niet geladen.</div>`;
+      vervang(this._main, `<div class="kaart">De Laadplanner-integratie is niet geladen.</div>`);
       return;
     }
-    this._main.innerHTML = fout + inhoud;
-    this._tekenGrafieken();
-  }
-
-  _tekenGrafieken() {
-    const plan = this.shadowRoot.getElementById("grafiek-plan");
-    if (plan) plan.innerHTML = this._planGrafiek(plan.clientWidth || 340);
-    const maanden = this.shadowRoot.getElementById("grafiek-maanden");
-    if (maanden) maanden.innerHTML = this._maandGrafiek(maanden.clientWidth || 340);
+    vervang(this._main, fout + inhoud);
+    // De grafiek is getekend met de vorige breedte; klopt die niet (eerste keer,
+    // andere tab), dan nog één keer met de gemeten breedte.
+    const grafiek = this._main.querySelector(".grafiek");
+    if (grafiek?.clientWidth && Math.abs(grafiek.clientWidth - this._grafiekBreedte) > 1) {
+      this._grafiekBreedte = grafiek.clientWidth;
+      this._render();
+    }
   }
 
   // -- Status ---------------------------------------------------------------
@@ -559,7 +587,7 @@ class LaadplannerPanel extends HTMLElement {
       ${cijfers}
       <section class="kaart">
         <h2>Verwacht verloop</h2>
-        <div id="grafiek-plan" class="grafiek"></div>
+        <div id="grafiek-plan" class="grafiek">${this._planGrafiek(this._grafiekBreedte)}</div>
         <div class="legenda">
           <span><i style="background:var(--lp-zon)"></i>zon voor de auto</span>
           <span><i style="background:var(--lp-zon);opacity:.3"></i>zon totaal</span>
@@ -721,7 +749,7 @@ class LaadplannerPanel extends HTMLElement {
       ${totaal("Dit jaar", periode("jaar"))}
       <section class="kaart">
         <h2>Per maand</h2>
-        <div id="grafiek-maanden" class="grafiek"></div>
+        <div id="grafiek-maanden" class="grafiek">${this._maandGrafiek(this._grafiekBreedte)}</div>
         <div class="legenda">
           <span><i style="background:var(--lp-zon)"></i>zon</span>
           <span><i style="background:var(--lp-net)"></i>net</span>

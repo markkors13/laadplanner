@@ -59,7 +59,7 @@ def test_benodigde_energie_en_laatste_start() -> None:
     assert doelplan.laatste_start is not None
     assert abs(doelplan.laatste_start - LAATSTE_START) < timedelta(seconds=1)
     assert doelplan.haalbaar
-    assert doelplan.verwachte_laadstand == 100.0
+    assert doelplan.verwachte_laadstand == 80.0  # tot het doel, niet verder
 
 
 def test_doel_al_bereikt_geen_energie() -> None:
@@ -241,3 +241,17 @@ def test_doel_boven_laadlimiet_auto() -> None:
     # Al boven de limiet: niets nodig, verwacht blijft de huidige stand.
     hoog = bereken_doelplan(nu, vertrek, 92, False, PlannerConfig(), laadlimiet=90)
     assert hoog.benodigde_energie_kwh == 0 and hoog.verwachte_laadstand == 92
+
+
+def test_verwacht_bij_vertrek_met_zon_boven_doel() -> None:
+    from custom_components.laadplanner.zonprognose import Periode
+
+    nu = datetime(2027, 6, 1, 6, tzinfo=UTC)
+    vertrek = Vertrek(datetime(2027, 6, 2, 7, 30, tzinfo=AMS), 80, DoelBron.WERKDAGEN)
+    # 10–14 UTC 9 kW: 8,6 kW overschot × 4 h = 34,4 kWh × 0,9 / 70 = 44,2 %.
+    zon = (Periode(datetime(2027, 6, 1, 10, tzinfo=UTC), timedelta(hours=4), 9.0),)
+    vrij = bereken_doelplan(nu, vertrek, 50, False, CONFIG, zon_perioden=zon)
+    assert vrij.verwachte_laadstand == pytest.approx(94.2, abs=0.1)
+    assert vrij.haalbaar
+    begrensd = bereken_doelplan(nu, vertrek, 50, False, CONFIG, zon, laadlimiet=90)
+    assert begrensd.verwachte_laadstand == 90

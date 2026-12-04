@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from .doelen import Vertrek
+from .verloop import bereken_verloop
 from .zonprognose import Periode, verwachte_zonne_energie
 
 
@@ -192,19 +193,36 @@ def bereken_doelplan(
         )
         laatste_start = start.astimezone(vertrek.tijd.tzinfo)
 
+    # Haalbaar: met vol vermogen vanaf nu komt de auto op tijd bij het doel.
     resterend_uur = max((_utc(vertrek.tijd) - _utc(nu)).total_seconds(), 0) / 3600
     bij_te_laden = resterend_uur * config.max_vermogen_kw * config.rendement
-    verwacht = (
+    maximaal = (
         huidig
         if huidig >= plafond
         else min(plafond, huidig + bij_te_laden / config.capaciteit_kwh * 100)
     )
+    # Verwacht bij vertrek: netladen tot het doel, plus al het zon-overschot
+    # (ook boven het doel) tot de laadlimiet van de auto.
+    verwacht = bereken_verloop(
+        nu,
+        vertrek.tijd,
+        huidig,
+        zon_perioden,
+        nu if laatste_start is None else laatste_start,
+        doel,
+        max_laad_kw=config.max_vermogen_kw,
+        rendement=config.rendement,
+        capaciteit_kwh=config.capaciteit_kwh,
+        huisverbruik_kw=config.huisverbruik_kw,
+        min_laad_kw=config.min_zon_kw,
+        limiet=plafond,
+    )[-1].laadstand
     return Doelplan(
         vertrek=vertrek,
         benodigde_energie_kwh=round(energie, 3),
         laatste_start=laatste_start,
         verwachte_laadstand=round(verwacht, 1),
-        haalbaar=verwacht >= doel - LAADSTAND_TOLERANTIE,
+        haalbaar=maximaal >= doel - LAADSTAND_TOLERANTIE,
         zon_energie_kwh=round(zon_kwh, 3),
         effectief_doel=doel,
     )

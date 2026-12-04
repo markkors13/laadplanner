@@ -37,6 +37,9 @@ Onbekend wisselen direct.
   limiet: de auto stopt daar zelf. Het paneel waarschuwt dan.
 - Is het doel niet meer haalbaar, dan direct Doel en een melding met de
   verwachte laadstand bij vertrek.
+- Verwacht bij vertrek = netladen tot het doel plus al het verwachte
+  zon-overschot (ook boven het doel), tot de laadlimiet van de auto. Dezelfde
+  berekening tekent het verloop in het paneel.
 - Met de zonnevoorspelling aan (opties → Zonnevoorspelling) schuift netladen
   naar achteren als er vóór vertrek zon verwacht wordt; zie hieronder.
 

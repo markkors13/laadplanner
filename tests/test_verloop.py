@@ -56,3 +56,15 @@ def test_verloop_laatste_stap_kort() -> None:
     assert [p.tijd - T for p in punten] == [
         timedelta(0), timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=40)
     ]
+
+
+def test_verloop_netladen_precies_tot_doel() -> None:
+    # 10 kWh bij 11 kW is 54,5 min: de stap waarin het doel valt schiet niet door.
+    punten = bereken_verloop(T, T + timedelta(hours=2), 50, (), T, 60, **ARGS)
+    assert punten[-1].laadstand == 60
+    assert max(p.laadstand for p in punten) == 60
+
+
+def test_verloop_zon_ook_boven_doel() -> None:
+    punten = bereken_verloop(T, T + timedelta(hours=6), 58, ZON, None, 60, **ARGS)
+    assert punten[-1].laadstand == pytest.approx(68)  # 2 h × 5 kW, doel 60 telt niet
