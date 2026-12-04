@@ -36,6 +36,7 @@
         "title": "Laadplanner options",
         "menu_options": {
           "instellingen": "Settings",
+          "zon": "Solar forecast",
           "tarief": "Add or change tariff"
         }
       },
@@ -66,6 +67,16 @@
           "net": "All-in price per kWh, including taxes.",
           "teruglever_vergoeding": "What you receive per kWh fed back.",
           "teruglever_kosten": "What you pay per kWh fed back. Solar in the car costs compensation minus costs."
+        }
+      },
+      "zon": {
+        "title": "Solar forecast",
+        "description": "With the Solcast forecast, grid charging for a goal is postponed when enough sun is expected before departure. Only the surplus above household consumption counts, and only from 1.4 kW (6 A on 1 phase).",
+        "data": {
+          "solcast_actief": "Use solar forecast",
+          "solcast_entiteiten": "Solcast forecasts (with detailedForecast)",
+          "solcast_schatting": "Which estimate",
+          "huisverbruik_w": "Expected household consumption during the day"
         }
       }
     }
@@ -147,6 +158,12 @@
       },
       "ere_jaar": {
         "name": "ERE this year"
+      },
+      "verwachte_zon": {
+        "name": "Expected solar before grid charging"
+      },
+      "laadrendement": {
+        "name": "Charging efficiency"
       }
     },
     "switch": {
@@ -198,6 +215,10 @@
     "export_sessies": {
       "name": "Export sessions",
       "description": "Writes all closed charging sessions to laadplanner_sessies.csv in the config folder."
+    },
+    "rendement_resetten": {
+      "name": "Reset efficiency",
+      "description": "Forget the learned charging efficiency; the configured starting value applies again."
     }
   },
   "exceptions": {
@@ -212,6 +233,15 @@
     },
     "afstand_ongeldig": {
       "message": "Cannot convert distance: {fout}"
+    }
+  },
+  "selector": {
+    "solcast_schatting": {
+      "options": {
+        "pv_estimate10": "Cautious (10% chance of less)",
+        "pv_estimate": "Expected",
+        "pv_estimate90": "Optimistic (90% chance of less)"
+      }
     }
   }
 }

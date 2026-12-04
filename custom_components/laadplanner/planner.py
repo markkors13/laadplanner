@@ -21,6 +21,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from .doelen import Vertrek
+from .zonprognose import Periode, verwachte_zonne_energie
 
 
 class Strategie(StrEnum):
@@ -54,6 +55,8 @@ class PlannerInput:
     laadstand_verouderd: bool = False
     vertrek: Vertrek | None = None
     netblok_actief: bool = False
+    # Solcast-perioden; leeg = geen zon meetellen.
+    zon_perioden: tuple[Periode, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +70,9 @@ class PlannerConfig:
     marge: timedelta = timedelta(minutes=30)
     voorverwarmen: timedelta = timedelta(minutes=30)
     verouderd_toeslag: float = 0.10
+    huisverbruik_kw: float = 0.4
+    # Onder dit overschot laadt de auto niet op zon (6 A, 1 fase).
+    min_zon_kw: float = 1.4
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +84,7 @@ class Doelplan:
     laatste_start: datetime | None
     verwachte_laadstand: float
     haalbaar: bool
+    zon_energie_kwh: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,18 +108,67 @@ def _klok(moment: datetime, referentie: datetime) -> str:
     return moment.astimezone(referentie.tzinfo).strftime("%H:%M")
 
 
+def _laatste_start(
+    nu: datetime,
+    vertrek: datetime,
+    energie: float,
+    perioden: tuple[Periode, ...],
+    config: PlannerConfig,
+) -> tuple[datetime, float]:
+    """Laatste start van netladen en de zon-kWh die daarvóór verwacht wordt.
+
+    Zoekt het laatste moment s waarop zon(nu → s) + P × (vertrek − marge − s)
+    nog de benodigde energie oplevert. Zon is begrensd op P, dus die functie
+    daalt met s en binair zoeken is exact genoeg. Zon na s telt niet: dan laadt
+    de auto al op vol vermogen.
+    """
+    p = config.max_vermogen_kw
+    eind = vertrek - config.marge
+    zonder_zon = eind - timedelta(hours=energie / p)
+    if not perioden or zonder_zon >= eind:
+        return zonder_zon, 0.0
+
+    def zon(tot: datetime) -> float:
+        return verwachte_zonne_energie(
+            perioden, nu, tot, config.huisverbruik_kw, config.min_zon_kw, p
+        )
+
+    def genoeg(s: datetime) -> bool:
+        net_uren = max((eind - s).total_seconds(), 0) / 3600
+        return zon(s) + p * net_uren >= energie
+
+    if zonder_zon <= nu or not genoeg(nu):
+        # Zon helpt niet meer op tijd: rekenen als zonder zon.
+        return zonder_zon, 0.0
+    laag, hoog = nu, eind
+    if genoeg(hoog):
+        # De zon alleen is genoeg; geen netladen nodig.
+        return hoog, min(zon(hoog), energie)
+    while hoog - laag > timedelta(seconds=30):
+        midden = laag + (hoog - laag) / 2
+        if genoeg(midden):
+            laag = midden
+        else:
+            hoog = midden
+    zon_kwh = min(zon(laag), energie)
+    if zon_kwh <= 0:
+        return zonder_zon, 0.0
+    return laag, zon_kwh
+
+
 def bereken_doelplan(
     nu: datetime,
     vertrek: Vertrek,
     laadstand: float | None,
     verouderd: bool,
     config: PlannerConfig,
+    zon_perioden: tuple[Periode, ...] = (),
 ) -> Doelplan:
     """Benodigde energie (netzijde), laatste starttijd en verwachte laadstand.
 
     E_nodig = max(doel − nu, 0) / 100 × C / η, plus een toeslag als de
-    meting verouderd is. Onbekende laadstand telt als 0 %.
-    Zonne-energie tot vertrek telt in deze fase nog als 0.
+    meting verouderd is. Onbekende laadstand telt als 0 %. Verwachte zon
+    vóór de laatste start schuift die start naar achteren.
     """
     huidig = 0.0 if laadstand is None else laadstand
     tekort = max(vertrek.laadstand - huidig, 0.0)
@@ -121,11 +177,12 @@ def bereken_doelplan(
         energie *= 1 + config.verouderd_toeslag
 
     laatste_start: datetime | None = None
+    zon_kwh = 0.0
     if energie > 0:
-        laadduur = timedelta(hours=energie / config.max_vermogen_kw)
-        laatste_start = (_utc(vertrek.tijd) - laadduur - config.marge).astimezone(
-            vertrek.tijd.tzinfo
+        start, zon_kwh = _laatste_start(
+            _utc(nu), _utc(vertrek.tijd), energie, zon_perioden, config
         )
+        laatste_start = start.astimezone(vertrek.tijd.tzinfo)
 
     resterend_uur = max((_utc(vertrek.tijd) - _utc(nu)).total_seconds(), 0) / 3600
     bij_te_laden = resterend_uur * config.max_vermogen_kw * config.rendement
@@ -136,6 +193,7 @@ def bereken_doelplan(
         laatste_start=laatste_start,
         verwachte_laadstand=round(verwacht, 1),
         haalbaar=verwacht >= vertrek.laadstand - LAADSTAND_TOLERANTIE,
+        zon_energie_kwh=round(zon_kwh, 3),
     )
 
 
@@ -185,10 +243,15 @@ def _kandidaat(
 
     if invoer.auto_aangesloten:
         if doelplan is not None and doelplan.laatste_start is not None:
+            zon = (
+                f" ({doelplan.zon_energie_kwh:.1f} kWh zon verwacht)"
+                if doelplan.zon_energie_kwh > 0
+                else ""
+            )
             return (
                 Strategie.ZON,
                 "Laden op zonne-overschot; netladen vanaf "
-                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd)}",
+                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd)}{zon}",
             )
         return Strategie.ZON, "Laden op zonne-overschot"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"
@@ -249,6 +312,7 @@ def plan(
             invoer.laadstand,
             invoer.laadstand_verouderd,
             config,
+            invoer.zon_perioden,
         )
 
     strategie, reden = _kandidaat(invoer, doelplan, config)

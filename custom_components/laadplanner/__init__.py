@@ -28,6 +28,7 @@ from .const import (
     SERVICE_EENMALIG_TOEVOEGEN,
     SERVICE_EENMALIG_WISSEN,
     SERVICE_EXPORT,
+    SERVICE_RENDEMENT_RESETTEN,
     STANDAARD_ENTITEITEN,
 )
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
@@ -104,6 +105,10 @@ async def _async_exporteer(call: ServiceCall) -> ServiceResponse:
     return await _coordinator(call.hass).async_exporteer()
 
 
+async def _async_reset_rendement(call: ServiceCall) -> None:
+    await _coordinator(call.hass).async_reset_rendement()
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Registreer de services."""
     hass.services.async_register(
@@ -116,6 +121,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _async_exporteer,
         supports_response=SupportsResponse.OPTIONAL,
     )
+    hass.services.async_register(DOMAIN, SERVICE_RENDEMENT_RESETTEN, _async_reset_rendement)
     return True
 
 

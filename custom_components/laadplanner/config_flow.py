@@ -43,6 +43,10 @@ from .const import (
     CONF_PEBLAR_VERMOGEN,
     CONF_PV_VERMOGEN,
     CONF_TARIEVEN,
+    CONF_HUISVERBRUIK_W,
+    CONF_SOLCAST_ACTIEF,
+    CONF_SOLCAST_ENTITEITEN,
+    CONF_SOLCAST_SCHATTING,
     DOMAIN,
     MAX_STROOM,
     MIN_STROOM,
@@ -56,8 +60,12 @@ from .const import (
     STANDAARD_NETBLOK,
     STANDAARD_POLL_MIN,
     STANDAARD_RENDEMENT_PCT,
+    STANDAARD_HUISVERBRUIK_W,
+    STANDAARD_SOLCAST_ENTITEITEN,
+    STANDAARD_SOLCAST_SCHATTING,
 )
 from .sessie import STANDAARD_TARIEVEN, Tarief, tarief_op
+from .zonprognose import SCHATTINGEN
 
 # (rol, domein, verplicht)
 ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
@@ -221,6 +229,36 @@ TARIEF_SCHEMA = vol.Schema(
 )
 
 
+ZON_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_SOLCAST_ACTIEF, default=False): selector.BooleanSelector(),
+        vol.Required(
+            CONF_SOLCAST_ENTITEITEN, default=STANDAARD_SOLCAST_ENTITEITEN
+        ): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="sensor", multiple=True)
+        ),
+        vol.Required(
+            CONF_SOLCAST_SCHATTING, default=STANDAARD_SOLCAST_SCHATTING
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=list(SCHATTINGEN),
+                translation_key=CONF_SOLCAST_SCHATTING,
+                mode=selector.SelectSelectorMode.LIST,
+            )
+        ),
+        vol.Required(
+            CONF_HUISVERBRUIK_W, default=STANDAARD_HUISVERBRUIK_W
+        ): _getal(0, 5000, 50, "W"),
+    }
+)
+ZON_SLEUTELS = {
+    CONF_SOLCAST_ACTIEF,
+    CONF_SOLCAST_ENTITEITEN,
+    CONF_SOLCAST_SCHATTING,
+    CONF_HUISVERBRUIK_W,
+}
+
+
 def _tarieven(opties: dict[str, Any]) -> list[Tarief]:
     tarieven = [
         tarief
@@ -236,7 +274,7 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["instellingen", "tarief"])
+        return self.async_show_menu(step_id="init", menu_options=["instellingen", "zon", "tarief"])
 
     async def async_step_instellingen(
         self, user_input: dict[str, Any] | None = None
@@ -245,7 +283,7 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
             opties: dict[str, Any] = {
                 sleutel: waarde
                 for sleutel, waarde in self.config_entry.options.items()
-                if sleutel == CONF_TARIEVEN
+                if sleutel == CONF_TARIEVEN or sleutel in ZON_SLEUTELS
             }
             for sleutel, waarde in user_input.items():
                 if sleutel == CONF_NETBLOK:
@@ -265,6 +303,32 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="instellingen",
             data_schema=self.add_suggested_values_to_schema(OPTIES_SCHEMA, huidig),
+        )
+
+    async def async_step_zon(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Solcast in de planner: aan/uit, bronnen, zekerheid, huisverbruik."""
+        if user_input is not None:
+            opties = dict(self.config_entry.options)
+            opties.update(
+                {
+                    CONF_SOLCAST_ACTIEF: bool(user_input[CONF_SOLCAST_ACTIEF]),
+                    CONF_SOLCAST_ENTITEITEN: list(user_input[CONF_SOLCAST_ENTITEITEN]),
+                    CONF_SOLCAST_SCHATTING: user_input[CONF_SOLCAST_SCHATTING],
+                    CONF_HUISVERBRUIK_W: int(user_input[CONF_HUISVERBRUIK_W]),
+                }
+            )
+            return self.async_create_entry(data=opties)
+
+        huidig = {k: v for k, v in self.config_entry.options.items() if k in ZON_SLEUTELS}
+        if CONF_SOLCAST_ENTITEITEN not in huidig:
+            huidig[CONF_SOLCAST_ENTITEITEN] = [
+                e for e in STANDAARD_SOLCAST_ENTITEITEN if _bestaat(self.hass, e)
+            ]
+        return self.async_show_form(
+            step_id="zon",
+            data_schema=self.add_suggested_values_to_schema(ZON_SCHEMA, huidig),
         )
 
     async def async_step_tarief(

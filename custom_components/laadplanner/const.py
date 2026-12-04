@@ -66,6 +66,11 @@ CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
 # Lijst van tarieven met ingangsdatum (zie sessie.Tarief).
 CONF_TARIEVEN = "tarieven"
+# Zonnevoorspelling (fase 4).
+CONF_SOLCAST_ACTIEF = "solcast_actief"
+CONF_SOLCAST_ENTITEITEN = "solcast_entiteiten"
+CONF_SOLCAST_SCHATTING = "solcast_schatting"
+CONF_HUISVERBRUIK_W = "huisverbruik_w"
 
 STANDAARD_MAX_STROOM = 16
 STANDAARD_HYSTERESE_MIN = 5
@@ -76,6 +81,15 @@ STANDAARD_RENDEMENT_PCT = 90
 STANDAARD_MARGE_MIN = 30
 STANDAARD_POLL_MIN = 15
 STANDAARD_NETBLOK = "schedule.laadblok_net"
+STANDAARD_SOLCAST_ENTITEITEN = [
+    "sensor.solcast_pv_forecast_forecast_today",
+    "sensor.solcast_pv_forecast_forecast_tomorrow",
+    *(f"sensor.solcast_pv_forecast_forecast_day_{dag}" for dag in range(3, 8)),
+]
+# pv_estimate10: 1 op 10 kans dat het minder wordt. Een gemist doel is
+# erger dan wat extra netstroom.
+STANDAARD_SOLCAST_SCHATTING = "pv_estimate10"
+STANDAARD_HUISVERBRUIK_W = 400
 
 # Doelen (opgeslagen in de Store), standaard zoals in het prototype.
 STANDAARD_WERKDAGEN_TIJD = "07:30"
@@ -112,6 +126,7 @@ OPSLAG_VERSIE = 1
 SERVICE_EENMALIG_TOEVOEGEN = "eenmalig_doel_toevoegen"
 SERVICE_EENMALIG_WISSEN = "eenmalige_doelen_wissen"
 SERVICE_EXPORT = "export_sessies"
+SERVICE_RENDEMENT_RESETTEN = "rendement_resetten"
 EXPORT_BESTAND = "laadplanner_sessies.csv"
 EVENT_SESSIE = f"{DOMAIN}_sessie"
 ATTR_VERTREK = "vertrek"

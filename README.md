@@ -34,7 +34,32 @@ Onbekend wisselen direct.
 - Netladen vanaf = vertrek − energie / max. vermogen − marge (30 min).
 - Is het doel niet meer haalbaar, dan direct Doel en een melding met de
   verwachte laadstand bij vertrek.
-- Zonne-energie tot vertrek telt nog als 0 (Solcast volgt in fase 4).
+- Met de zonnevoorspelling aan (opties → Zonnevoorspelling) schuift netladen
+  naar achteren als er vóór vertrek zon verwacht wordt; zie hieronder.
+
+### Zonnevoorspelling (Solcast)
+
+Uit de `detailedForecast` van de Solcast-sensoren (vandaag t/m dag 7) telt per
+half uur het overschot = PV − huisverbruik (standaard 400 W), begrensd op het
+max. laadvermogen. Onder 1,4 kW (6 A op 1 fase) laadt de auto niet op zon en
+telt het niet mee.
+
+Netladen vanaf is het laatste moment waarop de verwachte zon tot dan plus vol
+vermogen daarna de benodigde energie nog haalt. Zon ná dat moment telt niet:
+dan laadt de auto al op vol vermogen. Is de zon alleen genoeg, dan wordt
+netladen vanaf = vertrek − marge, als vangnet. Standaard rekent de planner met
+`pv_estimate10` (voorzichtig: 1 op 10 kans dat het minder wordt). Staat de
+voorspelling uit (standaard), dan telt zon als 0.
+
+### Zelflerend laadrendement
+
+Tussen twee Polestar-metingen in dezelfde sessie met minstens 10 %-punt
+verschil geldt η = (ΔSoC / 100 × C) / geladen kWh. Het rendement wordt dan
+80 % oud + 20 % meting, begrensd op 75–98 %, en bewaard. Alleen metingen van na
+het aansluiten tellen (ervoor kan gereden zijn); een daling of een
+onwaarschijnlijke uitkomst (buiten 50–110 %) begint opnieuw. Zolang er niets
+geleerd is, geldt het ingestelde rendement. `laadplanner.rendement_resetten`
+vergeet het geleerde rendement.
 
 ### Laadstand-schatting
 
@@ -92,6 +117,8 @@ ongeacht de taal van Home Assistant.
 | `sensor.laadplanner_geschatte_laadstand` | Schatting, met laatste meting als attribuut |
 | `sensor.laadplanner_benodigde_energie` | kWh tot doel, netzijde |
 | `sensor.laadplanner_netladen_vanaf` | Laatste starttijd netladen |
+| `sensor.laadplanner_verwachte_zon` | Verwachte zon-kWh vóór netladen (alleen met voorspelling aan) |
+| `sensor.laadplanner_laadrendement` | Gebruikt η in %, met `bron` (geleerd/ingesteld) en `metingen` |
 | `sensor.laadplanner_laadvermogen_zon`, `…_net` | Huidig laadvermogen per bron (W) |
 | `sensor.laadplanner_laadenergie_zon`, `…_net` | Oplopende kWh per bron, voor het Energy-dashboard |
 | `sensor.laadplanner_lopende_sessie` | kWh van de lopende sessie, details als attributen |
@@ -101,13 +128,16 @@ ongeacht de taal van Home Assistant.
 | `sensor.laadplanner_besparing_maand`, `…_jaar` | Besparing t.o.v. alles van het net |
 | `sensor.laadplanner_ere_maand`, `…_jaar` | Geschatte ERE-opbrengst |
 
-Doelen, eenmalige doelen, het anker, de sessies en de lopende sessie staan in
+Doelen, eenmalige doelen, het anker, het geleerde rendement, de sessies en de
+lopende sessie staan in
 de opslag van de integratie (`.storage/laadplanner`) en overleven een herstart.
 
-De opties hebben twee onderdelen. Instellingen: accucapaciteit, max.
-laadvermogen, laadrendement, marge, pollinterval, netblok-schedule, max.
-stroom, hysterese en update-interval. Tarief: een tarief toevoegen met
-ingangsdatum, of een bestaande datum overschrijven.
+De opties hebben drie onderdelen. Instellingen: accucapaciteit, max.
+laadvermogen, laadrendement (startwaarde), marge, pollinterval,
+netblok-schedule, max. stroom, hysterese en update-interval.
+Zonnevoorspelling: aan/uit, Solcast-sensoren, welke schatting en
+huisverbruik. Tarief: een tarief toevoegen met ingangsdatum, of een
+bestaande datum overschrijven.
 
 ## Veiligheid
 
@@ -143,4 +173,4 @@ py -3.14 -m venv .venv
 ```
 
 De unit-tests dekken de pure modules (`planner.py`, `doelen.py`,
-`schatting.py`, `sessie.py`, `actuator.py`) en hebben Home Assistant niet nodig.
+`schatting.py`, `sessie.py`, `zonprognose.py`, `actuator.py`) en hebben Home Assistant niet nodig.

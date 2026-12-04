@@ -73,6 +73,23 @@ def _benodigde_energie(data: LaadplannerData) -> float | None:
     return None if plan_ is None else plan_.benodigde_energie_kwh
 
 
+def _verwachte_zon(data: LaadplannerData) -> float | None:
+    plan_ = data.beslissing.doelplan
+    if plan_ is None or not data.zon_voorspelling:
+        return None
+    return plan_.zon_energie_kwh
+
+
+def _rendement_attributen(data: LaadplannerData) -> dict[str, Any]:
+    return {
+        "bron": "geleerd" if data.rendement_geleerd else "ingesteld",
+        "metingen": data.rendement_metingen,
+        "laatste_meting": None
+        if data.rendement_laatste_meting is None
+        else round(data.rendement_laatste_meting * 100, 1),
+    }
+
+
 def _netladen_vanaf(data: LaadplannerData) -> datetime | None:
     plan_ = data.beslissing.doelplan
     return None if plan_ is None else plan_.laatste_start
@@ -178,6 +195,24 @@ SENSOREN: tuple[LaadplannerSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:transmission-tower-import",
         waarde=_netladen_vanaf,
+    ),
+    LaadplannerSensorDescription(
+        key="verwachte_zon",
+        translation_key="verwachte_zon",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=1,
+        icon="mdi:weather-sunny",
+        waarde=_verwachte_zon,
+    ),
+    LaadplannerSensorDescription(
+        key="laadrendement",
+        translation_key="laadrendement",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=1,
+        icon="mdi:battery-charging-high",
+        waarde=lambda data: round(data.rendement * 100, 1),
+        attributen=_rendement_attributen,
     ),
     LaadplannerSensorDescription(
         key="laadvermogen_zon",

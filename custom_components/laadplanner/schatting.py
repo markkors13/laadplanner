@@ -141,3 +141,56 @@ def is_verouderd(meting_tijd: datetime | None, nu: datetime, max_leeftijd: timed
     if meting_tijd is None:
         return True
     return _utc(nu) - _utc(meting_tijd) > max_leeftijd
+
+
+# -- zelflerend rendement ---------------------------------------------------
+
+# Minimaal verschil tussen twee metingen om van te leren (%-punt). De
+# Polestar meldt hele procenten; bij 10 %-punt is de afrondfout ≤ 10 %.
+LEER_MIN_VERSCHIL = 10.0
+# Gewicht van een nieuwe meting in het gemiddelde.
+LEER_GEWICHT = 0.2
+RENDEMENT_MIN = 0.75
+RENDEMENT_MAX = 0.98
+# Metingen hierbuiten zijn geen laadrendement (rijden, klimaat, fout).
+PLAUSIBEL_MIN = 0.5
+PLAUSIBEL_MAX = 1.1
+
+
+@dataclass(frozen=True, slots=True)
+class Leerstap:
+    """Uitkomst van één vergelijking tussen twee metingen."""
+
+    meting: float | None
+    nieuw_rendement: float
+    nieuwe_basis: Anker | None
+
+
+def leer_rendement(
+    rendement: float,
+    basis: Anker | None,
+    nieuw: Anker,
+    capaciteit_kwh: float,
+) -> Leerstap:
+    """Vergelijk een nieuwe meting met de leerbasis.
+
+    η = (ΔSoC / 100 × C) / geladen kWh tussen beide metingen. Het nieuwe
+    rendement is 80 % oud + 20 % meting, begrensd op 75–98 %. Een daling van
+    de laadstand of een onwaarschijnlijke uitkomst maakt de nieuwe meting de
+    basis zonder te leren; minder dan 10 %-punt verschil laat de basis staan.
+    """
+    if basis is None or _utc(nieuw.tijd) <= _utc(basis.tijd):
+        return Leerstap(None, rendement, nieuw if basis is None else basis)
+    verschil = nieuw.laadstand - basis.laadstand
+    geladen = nieuw.teller_kwh - basis.teller_kwh
+    if verschil < 0 or geladen < 0:
+        return Leerstap(None, rendement, nieuw)
+    if verschil < LEER_MIN_VERSCHIL:
+        return Leerstap(None, rendement, basis)
+    if geladen <= 0:
+        return Leerstap(None, rendement, nieuw)
+    meting = verschil / 100 * capaciteit_kwh / geladen
+    if not PLAUSIBEL_MIN <= meting <= PLAUSIBEL_MAX:
+        return Leerstap(None, rendement, nieuw)
+    gemiddeld = (1 - LEER_GEWICHT) * rendement + LEER_GEWICHT * meting
+    return Leerstap(meting, min(max(gemiddeld, RENDEMENT_MIN), RENDEMENT_MAX), nieuw)

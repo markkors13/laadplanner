@@ -56,6 +56,10 @@ from .const import (
     CONF_POLL_MIN,
     CONF_PV_VERMOGEN,
     CONF_RENDEMENT_PCT,
+    CONF_HUISVERBRUIK_W,
+    CONF_SOLCAST_ACTIEF,
+    CONF_SOLCAST_ENTITEITEN,
+    CONF_SOLCAST_SCHATTING,
     CONF_TARIEVEN,
     DOMAIN,
     EVENT_SESSIE,
@@ -78,6 +82,10 @@ from .const import (
     STANDAARD_MAX_VERMOGEN_KW,
     STANDAARD_POLL_MIN,
     STANDAARD_RENDEMENT_PCT,
+    STANDAARD_HUISVERBRUIK_W,
+    STANDAARD_SOLCAST_ENTITEITEN,
+    STANDAARD_SOLCAST_SCHATTING,
+    MIN_STROOM,
     STANDAARD_VOORVERWARMEN_MIN,
     STANDAARD_WEEKEND_TIJD,
     STANDAARD_WERKDAGEN_TIJD,
@@ -100,7 +108,9 @@ from .schatting import (
     schat_laadstand,
     voeg_tellermeting_toe,
     werk_anker_bij,
+    leer_rendement,
 )
+from .zonprognose import Periode, lees_perioden
 from .sessie import (
     MAX_GAT,
     STANDAARD_TARIEVEN,
@@ -169,6 +179,11 @@ class LaadplannerData:
     laatste_sessie: Sessierecord | None = None
     energie_zon_kwh: float = 0.0
     energie_net_kwh: float = 0.0
+    rendement: float = 0.9
+    rendement_geleerd: bool = False
+    rendement_metingen: int = 0
+    rendement_laatste_meting: float | None = None
+    zon_voorspelling: bool = False
 
 
 class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
@@ -208,6 +223,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         # Oplopende tellers voor het Energy-dashboard.
         self.energie_zon_kwh = 0.0
         self.energie_net_kwh = 0.0
+        # Zelflerend rendement (None = nog niets geleerd: optie geldt).
+        self.rendement_geleerd: float | None = None
+        self.rendement_metingen = 0
+        self.rendement_laatste_meting: float | None = None
+        self.leerbasis: Anker | None = None
 
     # -- opslag -------------------------------------------------------------
 
@@ -234,6 +254,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.actieve_sessie = ActieveSessie.van_dict(data.get("actieve_sessie"))
         self.energie_zon_kwh = float(data.get("energie_zon_kwh", 0.0))
         self.energie_net_kwh = float(data.get("energie_net_kwh", 0.0))
+        leren = data.get("rendement") or {}
+        self.rendement_geleerd = leren.get("waarde")
+        self.rendement_metingen = int(leren.get("metingen", 0))
+        self.rendement_laatste_meting = leren.get("laatste_meting")
+        self.leerbasis = Anker.van_dict(data.get("leerbasis"))
 
     @callback
     def _opslag_data(self) -> dict[str, Any]:
@@ -248,6 +273,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             else self.actieve_sessie.naar_dict(),
             "energie_zon_kwh": self.energie_zon_kwh,
             "energie_net_kwh": self.energie_net_kwh,
+            "rendement": {
+                "waarde": self.rendement_geleerd,
+                "metingen": self.rendement_metingen,
+                "laatste_meting": self.rendement_laatste_meting,
+            },
+            "leerbasis": None if self.leerbasis is None else self.leerbasis.naar_dict(),
         }
 
     @callback
@@ -277,6 +308,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     @property
     def rendement(self) -> float:
+        """Geleerd laadrendement, of de ingestelde startwaarde."""
+        if self.rendement_geleerd is not None:
+            return self.rendement_geleerd
         return float(self._optie(CONF_RENDEMENT_PCT, STANDAARD_RENDEMENT_PCT)) / 100
 
     @property
@@ -296,6 +330,26 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             rendement=self.rendement,
             marge=timedelta(minutes=self._optie(CONF_MARGE_MIN, STANDAARD_MARGE_MIN)),
             voorverwarmen=timedelta(minutes=self.voorverwarmen_min),
+            huisverbruik_kw=float(
+                self._optie(CONF_HUISVERBRUIK_W, STANDAARD_HUISVERBRUIK_W)
+            )
+            / 1000,
+            min_zon_kw=MIN_STROOM * 230 / 1000,
+        )
+
+    def _zon_perioden(self) -> tuple[Periode, ...]:
+        """Solcast-perioden uit `detailedForecast`, als de voorspelling aan staat."""
+        if not self._optie(CONF_SOLCAST_ACTIEF, False):
+            return ()
+        reeksen = []
+        for entity_id in self._optie(CONF_SOLCAST_ENTITEITEN, STANDAARD_SOLCAST_ENTITEITEN):
+            state = self.hass.states.get(entity_id)
+            if state is not None:
+                reeksen.append(state.attributes.get("detailedForecast"))
+        return tuple(
+            lees_perioden(
+                reeksen, self._optie(CONF_SOLCAST_SCHATTING, STANDAARD_SOLCAST_SCHATTING)
+            )
         )
 
     # -- lezen --------------------------------------------------------------
@@ -500,6 +554,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         if anker != self.anker:
             _LOGGER.debug("Nieuw anker: %s", anker)
             self.anker = anker
+            if anker is not None:
+                self._leer_rendement(anker, aangesloten)
+            self._bewaar()
+        if not aangesloten and self.leerbasis is not None:
+            # Na loskoppelen kan er gereden zijn: opnieuw beginnen.
+            self.leerbasis = None
             self._bewaar()
         geschat = schat_laadstand(
             self.anker, teller, aangesloten, self.rendement, self.capaciteit_kwh
@@ -510,6 +570,35 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             timedelta(hours=VEROUDERD_NA_UUR),
         )
         return geschat, gemeten, gemeten_op, verouderd
+
+    def _leer_rendement(self, anker: Anker, aangesloten: bool) -> None:
+        """Leer η van twee metingen binnen dezelfde sessie."""
+        sessie = self.actieve_sessie
+        if not aangesloten or sessie is None or dt_util.as_utc(anker.tijd) < dt_util.as_utc(
+            sessie.start
+        ):
+            # Meting van vóór het aansluiten: er kan tussendoor gereden zijn.
+            return
+        stap = leer_rendement(self.rendement, self.leerbasis, anker, self.capaciteit_kwh)
+        self.leerbasis = stap.nieuwe_basis
+        if stap.meting is not None:
+            _LOGGER.info(
+                "Laadrendement gemeten: %.1f%%; nieuw rendement %.1f%%",
+                stap.meting * 100,
+                stap.nieuw_rendement * 100,
+            )
+            self.rendement_geleerd = stap.nieuw_rendement
+            self.rendement_metingen += 1
+            self.rendement_laatste_meting = round(stap.meting, 4)
+
+    async def async_reset_rendement(self) -> None:
+        """Vergeet het geleerde rendement; de ingestelde startwaarde geldt weer."""
+        self.rendement_geleerd = None
+        self.rendement_metingen = 0
+        self.rendement_laatste_meting = None
+        self.leerbasis = None
+        self._bewaar()
+        await self.async_refresh()
 
     def _bijwerken_sessie(
         self,
@@ -683,6 +772,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             dt_util.get_default_time_zone(),
         )
 
+        zon_perioden = self._zon_perioden()
         beslissing = plan(
             PlannerInput(
                 nu=nu,
@@ -693,6 +783,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 laadstand_verouderd=verouderd,
                 vertrek=vertrek,
                 netblok_actief=self._netblok_actief(),
+                zon_perioden=zon_perioden,
             ),
             self._vorige,
             self._planner_config(),
@@ -729,6 +820,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             laatste_sessie=self.sessies[-1] if self.sessies else None,
             energie_zon_kwh=self.energie_zon_kwh,
             energie_net_kwh=self.energie_net_kwh,
+            rendement=self.rendement,
+            rendement_geleerd=self.rendement_geleerd is not None,
+            rendement_metingen=self.rendement_metingen,
+            rendement_laatste_meting=self.rendement_laatste_meting,
+            zon_voorspelling=bool(zon_perioden),
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:

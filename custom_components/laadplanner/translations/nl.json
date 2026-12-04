@@ -36,6 +36,7 @@
         "title": "Laadplanner-opties",
         "menu_options": {
           "instellingen": "Instellingen",
+          "zon": "Zonnevoorspelling",
           "tarief": "Tarief toevoegen of wijzigen"
         }
       },
@@ -66,6 +67,16 @@
           "net": "All-in prijs per kWh, inclusief belasting.",
           "teruglever_vergoeding": "Wat je per teruggeleverde kWh krijgt.",
           "teruglever_kosten": "Wat je per teruggeleverde kWh betaalt. Zon in de auto kost vergoeding min kosten."
+        }
+      },
+      "zon": {
+        "title": "Zonnevoorspelling",
+        "description": "Met de Solcast-voorspelling schuift het netladen voor een doel naar achteren als er vóór vertrek genoeg zon verwacht wordt. Alleen het overschot boven het huisverbruik telt, en alleen vanaf 1,4 kW (6 A op 1 fase).",
+        "data": {
+          "solcast_actief": "Zonnevoorspelling gebruiken",
+          "solcast_entiteiten": "Solcast-voorspellingen (met detailedForecast)",
+          "solcast_schatting": "Welke schatting",
+          "huisverbruik_w": "Verwacht huisverbruik overdag"
         }
       }
     }
@@ -147,6 +158,12 @@
       },
       "ere_jaar": {
         "name": "ERE dit jaar"
+      },
+      "verwachte_zon": {
+        "name": "Verwachte zon tot netladen"
+      },
+      "laadrendement": {
+        "name": "Laadrendement"
       }
     },
     "switch": {
@@ -198,6 +215,10 @@
     "export_sessies": {
       "name": "Sessies exporteren",
       "description": "Schrijft alle afgesloten laadsessies naar laadplanner_sessies.csv in de config-map."
+    },
+    "rendement_resetten": {
+      "name": "Rendement resetten",
+      "description": "Vergeet het geleerde laadrendement; de ingestelde startwaarde geldt weer."
     }
   },
   "exceptions": {
@@ -212,6 +233,15 @@
     },
     "afstand_ongeldig": {
       "message": "Afstand niet om te rekenen: {fout}"
+    }
+  },
+  "selector": {
+    "solcast_schatting": {
+      "options": {
+        "pv_estimate10": "Voorzichtig (10 %-kans op minder)",
+        "pv_estimate": "Verwacht",
+        "pv_estimate90": "Optimistisch (90 %-kans op minder)"
+      }
     }
   }
 }
