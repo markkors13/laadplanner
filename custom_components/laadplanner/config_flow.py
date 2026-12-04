@@ -12,8 +12,8 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.core import callback
-from homeassistant.helpers import selector
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er, selector
 
 from .const import (
     CONF_AUTO_BEREIK_VOL,
@@ -71,6 +71,18 @@ ENTITEIT_VELDEN: list[tuple[str, str, bool]] = [
     (CONF_AUTO_LAATST_BIJGEWERKT, "sensor", False),
     (CONF_AUTO_BEREIK_VOL, "sensor", False),
 ]
+
+
+def _bestaat(hass: HomeAssistant, entity_id: str) -> bool:
+    """Bestaat de entiteit, ook als haar integratie nog aan het laden is?
+
+    Kort na een herstart staat een entiteit wel in het register maar heeft
+    ze nog geen state. Alleen naar de state kijken laat dan velden leeg.
+    """
+    return (
+        hass.states.get(entity_id) is not None
+        or er.async_get(hass).async_get(entity_id) is not None
+    )
 
 
 def _entiteit_schema(standaard: dict[str, Any]) -> vol.Schema:
@@ -157,7 +169,7 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
         fouten: dict[str, str] = {}
         if user_input is not None:
             for rol, waarde in user_input.items():
-                if waarde and self.hass.states.get(waarde) is None:
+                if waarde and not _bestaat(self.hass, waarde):
                     fouten[rol] = "entiteit_onbekend"
             if not fouten:
                 return self.async_create_entry(title="Laadplanner", data=user_input)
@@ -165,7 +177,7 @@ class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
         standaard = {
             rol: entity_id
             for rol, entity_id in STANDAARD_ENTITEITEN.items()
-            if self.hass.states.get(entity_id) is not None
+            if _bestaat(self.hass, entity_id)
         }
         schema = _entiteit_schema(standaard)
         if user_input is not None:
@@ -198,7 +210,7 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
         huidig = dict(self.config_entry.options)
         if (
             CONF_NETBLOK not in huidig
-            and self.hass.states.get(STANDAARD_NETBLOK) is not None
+            and _bestaat(self.hass, STANDAARD_NETBLOK)
         ):
             huidig[CONF_NETBLOK] = STANDAARD_NETBLOK
         return self.async_show_form(
