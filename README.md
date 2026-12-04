@@ -78,9 +78,10 @@ handmatige wijziging daarna wordt teruggezet (met een waarschuwing in het log).
 Bij het aanzetten van de hoofdschakelaar volgt een melding als de limietbron
 van de Peblar `local_modbus_api` is (EVCC stuurt nog).
 
-**Let op:** zet de prototype-automation "Laadregeling – Peblar modus bepalen"
-(of `input_boolean.laadregeling_actief`) uit voordat je de hoofdschakelaar
-aanzet, anders sturen beide de Peblar.
+**Let op:** zet EVCC uit (of koppel de Peblar daar los) voordat je de
+hoofdschakelaar aanzet, anders sturen beide de Peblar. Met de hoofdschakelaar
+uit leest en rekent de Laadplanner alleen mee; zo kun je de gekozen strategie
+eerst naast EVCC vergelijken.
 
 ## Installatie
 
@@ -88,8 +89,10 @@ Via HACS als custom repository, of kopieer `custom_components/laadplanner`
 naar de `config/custom_components`-map van Home Assistant en herstart. Voeg
 daarna de integratie "Laadplanner" toe; de bekende entity-id's staan al
 ingevuld. Een bestaande installatie uit fase 1 wordt automatisch gemigreerd.
-Kies na de update in de opties de netblok-schedule (`schedule.laadblok_net`
-staat voorgesteld).
+
+Voor netblokken: maak een schedule-helper aan met de tijdsblokken waarin van
+het net geladen mag worden, en kies die in de opties van de Laadplanner.
+Zonder schedule doet de strategie Netblok niets.
 
 ## Ontwikkelen
 
