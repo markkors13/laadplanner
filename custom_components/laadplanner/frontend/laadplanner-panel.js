@@ -109,6 +109,13 @@ const SCROLL_RUST_MS = 400;
 
 const euro = (waarde) => (getal(waarde) === null ? "–" : `€ ${fmt(waarde, 2)}`);
 
+// callWS weigert met een Error, met {code, message} of bij verbindingsverlies
+// met {type: "result", success: false, error: {code, message}}.
+const foutTekst = (err) =>
+  err?.message || err?.error?.message || (typeof err === "object" ? JSON.stringify(err) : String(err));
+// ERR_CONNECTION_LOST (3) uit home-assistant-js-websocket.
+const verbindingWeg = (err) => err === 3 || err?.code === 3 || err?.error?.code === 3;
+
 class LaadplannerPanel extends HTMLElement {
   constructor() {
     super();
@@ -137,6 +144,10 @@ class LaadplannerPanel extends HTMLElement {
       this._bouw();
       this._laad();
       return;
+    }
+    if (this._herladen && hass.connected !== false) {
+      this._herladen = false;
+      this._laad();
     }
     const sleutel = this._stateSleutel();
     if (sleutel !== this._sleutel) {
@@ -215,11 +226,22 @@ class LaadplannerPanel extends HTMLElement {
 
   async _laad() {
     if (!this._hass) return;
+    if (this._hass.connected === false) {
+      this._herladen = true;
+      return;
+    }
     try {
       this._data = await this._hass.callWS({ type: "laadplanner/data" });
       this._fout = null;
+      this._herladen = false;
     } catch (err) {
-      this._fout = err?.message || String(err);
+      if (verbindingWeg(err)) {
+        // Verbinding met HA kwijt (app in achtergrond, herstart): geen melding,
+        // opnieuw laden zodra de verbinding terug is.
+        this._herladen = true;
+        return;
+      }
+      this._fout = foutTekst(err);
     }
     this._achtergrondRender();
   }
@@ -293,7 +315,7 @@ class LaadplannerPanel extends HTMLElement {
     try {
       await this._hass.callService(domein, dienst, data);
     } catch (err) {
-      this._melding(err?.message || String(err));
+      this._melding(foutTekst(err));
       // Schakelaars en schuiven terugzetten naar de echte stand.
       this._main._html = null;
       this._main.replaceChildren();
@@ -395,7 +417,7 @@ class LaadplannerPanel extends HTMLElement {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     } catch (err) {
-      this._melding(`Exporteren mislukt: ${err?.message || err}`);
+      this._melding(`Exporteren mislukt: ${foutTekst(err)}`);
     }
   }
 
@@ -417,7 +439,7 @@ class LaadplannerPanel extends HTMLElement {
     try {
       await this._hass.callWS({ type: "laadplanner/eenmalig_verwijderen", vertrek });
     } catch (err) {
-      this._melding(err?.message || String(err));
+      this._melding(foutTekst(err));
     }
     this._laad();
   }
