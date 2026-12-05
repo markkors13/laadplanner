@@ -544,11 +544,11 @@ class LaadplannerPanel extends HTMLElement {
       <div class="knop-duo">
         <button class="knop-groot ${numax ? "aan" : ""}" data-actie="schakel" data-waarde="${E.numax}" aria-pressed="${numax}" ${this._bezig.has(E.numax) ? "disabled" : ""}>
           <span class="knop-titel">${numax ? "Maximaal laden staat aan" : "Maximaal laden"}</span>
-          <span class="knop-sub">${numax ? "Tik om te stoppen; schakelt automatisch uit bij loskoppelen" : "Vol vermogen van het net totdat het voertuig losgekoppeld wordt"}</span>
+          <span class="knop-sub">${numax ? "Tik om te stoppen" : "Vol vermogen: Net + evt. zonne-energie"}</span>
         </button>
         <button class="knop-groot ${boost ? "aan" : ""}" data-actie="schakel" data-waarde="${E.boost}" aria-pressed="${boost}" ${this._bezig.has(E.boost) ? "disabled" : ""}>
           <span class="knop-titel">${boost ? `Boost tot ${fmt(boostDoel)}% staat aan` : `Boost tot ${fmt(boostDoel)}%`}</span>
-          <span class="knop-sub">${boost ? "Tik om te stoppen; daarna weer laden volgens plan" : `Vol vermogen tot ${fmt(boostDoel)}%, daarna weer laden op zon`}</span>
+          <span class="knop-sub">${boost ? "Tik om te stoppen" : `Vol vermogen tot ${fmt(boostDoel)}%, daarna zon`}</span>
         </button>
       </div>
 
