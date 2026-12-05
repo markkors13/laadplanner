@@ -599,7 +599,7 @@ class LaadplannerPanel extends HTMLElement {
     const omtrek = 2 * Math.PI * r;
     const fractie = (pct) => Math.max(0, Math.min(100, pct)) / 100;
     const deel = soc === null ? 0 : fractie(soc);
-    // Streepje dwars op de ring bij een percentage (laadlimiet, doel).
+    // Streepje dwars op de ring bij een percentage (doel).
     const streep = (pct, klasse) => {
       const hoek = fractie(pct) * 2 * Math.PI - Math.PI / 2;
       return `<line x1="${60 + (r - 9) * Math.cos(hoek)}" y1="${60 + (r - 9) * Math.sin(hoek)}" x2="${60 + (r + 9) * Math.cos(hoek)}" y2="${60 + (r + 9) * Math.sin(hoek)}" class="${klasse}"/>`;
@@ -618,7 +618,6 @@ class LaadplannerPanel extends HTMLElement {
         <circle cx="60" cy="60" r="${r}" class="meter-bak" stroke-dasharray="${limietDeel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
         ${boog}
         <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
-        ${limiet === null ? "" : streep(limiet, "meter-limiet")}
         ${doel === null ? "" : streep(doel, "meter-doelstreep")}
         <text x="60" y="62" class="meter-getal">${soc === null ? "–" : fmt(soc)}<tspan class="meter-pct">%</tspan></text>
         <text x="60" y="82" class="meter-label">${isMeting ? "gemeten" : "geschat"}</text>
@@ -1092,7 +1091,6 @@ const CSS = `
   .meter { width: 100%; height: auto; }
   .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; }
   .meter-vulling { fill: none; stroke: var(--lp-groen); stroke-width: 10; stroke-linecap: round; transition: stroke-dasharray .6s; }
-  .meter-limiet { stroke: var(--primary-text-color, #212121); stroke-width: 3; stroke-linecap: round; opacity: .75; }
   .meter-doel { fill: none; stroke: var(--lp-doel); stroke-width: 10; opacity: .45; transition: stroke-dasharray .6s; }
   .meter-doelstreep { stroke: var(--lp-doel); stroke-width: 3; stroke-linecap: round; }
   .meter-getal { text-anchor: middle; font-size: 28px; font-weight: 500; fill: var(--primary-text-color); }
