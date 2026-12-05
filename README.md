@@ -26,8 +26,11 @@ de ene aanzetten zet de andere uit.
 
 ### Doelen en planning
 
-- Werkdagen (ma–vr) en weekend (za–zo) hebben elk een aan/uit, vertrektijd en
-  doel-laadstand. Standaard uit, 07:30 / 10:00, 65 %.
+- Terugkerende doelen: zoveel als nodig, elk met eigen weekdagen (bijv. ma, di
+  en do), vertrektijd, doel-laadstand en aan/uit. Beheer via het paneel
+  (Instellingen). Het vroegste vertrek van alle actieve doelen telt.
+  Bestaande doelen voor werkdagen en weekend worden bij de update omgezet naar
+  een doel ma–vr en een doel za, zo; hun oude entiteiten verdwijnen.
 - Eenmalige doelen via de service `laadplanner.eenmalig_doel_toevoegen`, met een
   laadstand of een afstand in km (omgerekend met het bereik bij volle accu).
   `laadplanner.eenmalige_doelen_wissen` wist ze; verlopen doelen verdwijnen vanzelf.
@@ -143,11 +146,8 @@ ongeacht de taal van Home Assistant.
 | `switch.laadplanner_boost` | Vol vermogen tot het boostdoel, daarna terug naar het plan |
 | `number.laadplanner_boost_laadstand` | Boostdoel in % (standaard 80) |
 | `sensor.laadplanner_strategie` | Strategie, met `reden` en `sinds` |
-| `switch.laadplanner_doel_werkdagen_actief`, `…_weekend_actief` | Doel aan/uit |
-| `time.laadplanner_doel_werkdagen_vertrek`, `…_weekend_vertrek` | Vertrektijd |
-| `number.laadplanner_doel_werkdagen_laadstand`, `…_weekend_laadstand` | Doel in % |
 | `number.laadplanner_voorverwarmen` | Venster vóór vertrek (min, 0 = uit) |
-| `sensor.laadplanner_volgend_vertrek` | Eerstvolgende doel |
+| `sensor.laadplanner_volgend_vertrek` | Eerstvolgende doel, met `dagen` en `doel_id` bij een terugkerend doel |
 | `sensor.laadplanner_geschatte_laadstand` | Schatting, met laatste meting als attribuut |
 | `sensor.laadplanner_benodigde_energie` | kWh tot doel, netzijde |
 | `sensor.laadplanner_netladen_vanaf` | Laatste starttijd netladen |

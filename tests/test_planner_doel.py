@@ -19,7 +19,7 @@ from custom_components.laadplanner.planner import (
 
 AMS = ZoneInfo("Europe/Amsterdam")
 CONFIG = PlannerConfig()  # 70 kWh, 11 kW, 90 %, marge 30 min, voorverwarmen 30 min
-VERTREK = Vertrek(datetime(2027, 1, 5, 7, 30, tzinfo=AMS), 80, DoelBron.WERKDAGEN)
+VERTREK = Vertrek(datetime(2027, 1, 5, 7, 30, tzinfo=AMS), 80, DoelBron.TERUGKEREND)
 
 # 50 % → 80 %: 30 % × 70 / 0,9 = 23,333 kWh → 2,121 uur bij 11 kW.
 # Laatste start = 07:30 − 2:07:16 − 0:30 = 04:52:44.
@@ -87,7 +87,7 @@ def test_onbekende_laadstand_telt_als_leeg() -> None:
 def test_laatste_start_over_zomertijdwissel() -> None:
     # Vertrek zo 28 maart 2027 07:00 CEST (05:00 UTC). 50 → 100 % =
     # 38,89 kWh = 3:32:07 laden + 30 min → start 00:57:53 UTC = 01:57:53 CET.
-    vertrek = Vertrek(datetime(2027, 3, 28, 7, 0, tzinfo=AMS), 100, DoelBron.WEEKEND)
+    vertrek = Vertrek(datetime(2027, 3, 28, 7, 0, tzinfo=AMS), 100, DoelBron.TERUGKEREND)
     doelplan = bereken_doelplan(
         datetime(2027, 3, 27, 22, 0, tzinfo=AMS), vertrek, 50.0, False, CONFIG
     )
@@ -247,7 +247,7 @@ def test_verwacht_bij_vertrek_met_zon_boven_doel() -> None:
     from custom_components.laadplanner.zonprognose import Periode
 
     nu = datetime(2027, 6, 1, 6, tzinfo=UTC)
-    vertrek = Vertrek(datetime(2027, 6, 2, 7, 30, tzinfo=AMS), 80, DoelBron.WERKDAGEN)
+    vertrek = Vertrek(datetime(2027, 6, 2, 7, 30, tzinfo=AMS), 80, DoelBron.TERUGKEREND)
     # 10–14 UTC 9 kW: 8,6 kW overschot × 4 h = 34,4 kWh × 0,9 / 70 = 44,2 %.
     zon = (Periode(datetime(2027, 6, 1, 10, tzinfo=UTC), timedelta(hours=4), 9.0),)
     vrij = bereken_doelplan(nu, vertrek, 50, False, CONFIG, zon_perioden=zon)
@@ -259,7 +259,7 @@ def test_verwacht_bij_vertrek_met_zon_boven_doel() -> None:
 
 def test_reden_noemt_de_dag_van_netladen() -> None:
     # Zaterdagmiddag, vertrek maandag 07:30: netladen pas maandagochtend.
-    vertrek = Vertrek(datetime(2027, 1, 4, 7, 30, tzinfo=AMS), 80, DoelBron.WERKDAGEN)
+    vertrek = Vertrek(datetime(2027, 1, 4, 7, 30, tzinfo=AMS), 80, DoelBron.TERUGKEREND)
     nu = datetime(2027, 1, 2, 15, 0, tzinfo=AMS)
     beslissing = plan(invoer(nu, vertrek=vertrek), None, CONFIG)
     assert beslissing.strategie is Strategie.ZON

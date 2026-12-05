@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any
 
@@ -82,7 +82,6 @@ from .const import (
     PEBLAR_STATUS_GEEN_AUTO,
     PEBLAR_STATUS_LADEN,
     STANDAARD_CAPACITEIT_KWH,
-    STANDAARD_DOEL_LAADSTAND,
     STANDAARD_HYSTERESE_MIN,
     STANDAARD_INTERVAL_S,
     STANDAARD_MARGE_MIN,
@@ -96,17 +95,15 @@ from .const import (
     MIN_STROOM,
     STANDAARD_BOOST_LAADSTAND,
     STANDAARD_VOORVERWARMEN_MIN,
-    STANDAARD_WEEKEND_TIJD,
-    STANDAARD_WERKDAGEN_TIJD,
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
 )
 from .config_flow import standaard_meldingsdienst
 from .doelen import (
-    DoelBron,
     EenmaligDoel,
     TerugkerendDoel,
     Vertrek,
+    migreer_oude_doelen,
     verwijder_verlopen,
     volgend_vertrek,
 )
@@ -154,19 +151,6 @@ ROL_NAAR_CONF: dict[Rol, str] = {
     Rol.STROOM: CONF_PEBLAR_STROOM,
     Rol.NET_DOEL: CONF_PEBLAR_NET_DOEL,
     Rol.LADEN: CONF_PEBLAR_LADEN,
-}
-
-STANDAARD_DOELEN: dict[DoelBron, TerugkerendDoel] = {
-    DoelBron.WERKDAGEN: TerugkerendDoel(
-        actief=False,
-        tijd=time.fromisoformat(STANDAARD_WERKDAGEN_TIJD),
-        laadstand=STANDAARD_DOEL_LAADSTAND,
-    ),
-    DoelBron.WEEKEND: TerugkerendDoel(
-        actief=False,
-        tijd=time.fromisoformat(STANDAARD_WEEKEND_TIJD),
-        laadstand=STANDAARD_DOEL_LAADSTAND,
-    ),
 }
 
 type LaadplannerConfigEntry = ConfigEntry[LaadplannerCoordinator]
@@ -236,7 +220,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
         # Opgeslagen in de Store.
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
-        self.doelen: dict[DoelBron, TerugkerendDoel] = dict(STANDAARD_DOELEN)
+        self.terugkerend: list[TerugkerendDoel] = []
         self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
         self.boost_laadstand: int = STANDAARD_BOOST_LAADSTAND
         self.eenmalig: list[EenmaligDoel] = []
@@ -259,9 +243,17 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
     async def async_laad_opslag(self) -> None:
         """Herstel doelen en anker na een herstart."""
         data = await self._store.async_load() or {}
-        doelen = data.get("doelen", {})
-        for bron, standaard in STANDAARD_DOELEN.items():
-            self.doelen[bron] = TerugkerendDoel.van_dict(doelen.get(bron, {}), standaard)
+        if "terugkerend" in data:
+            self.terugkerend = [
+                doel
+                for item in data["terugkerend"]
+                if (doel := TerugkerendDoel.van_dict(item)) is not None
+            ]
+        elif "doelen" in data:
+            # Oude opslag met vaste werkdagen/weekend-doelen.
+            self.terugkerend = migreer_oude_doelen(data["doelen"])
+            _LOGGER.info("Doelen voor werkdagen en weekend omgezet naar terugkerende doelen")
+            self._bewaar()
         self.voorverwarmen_min = int(
             data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
         )
@@ -291,7 +283,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
     @callback
     def _opslag_data(self) -> dict[str, Any]:
         return {
-            "doelen": {bron: doel.naar_dict() for bron, doel in self.doelen.items()},
+            "terugkerend": [doel.naar_dict() for doel in self.terugkerend],
             "voorverwarmen_min": self.voorverwarmen_min,
             "boost_laadstand": self.boost_laadstand,
             "eenmalig": [doel.naar_dict() for doel in self.eenmalig],
@@ -514,25 +506,25 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._bewaar()
         await self.async_refresh()
 
-    async def async_zet_doel(
-        self,
-        bron: DoelBron,
-        *,
-        actief: bool | None = None,
-        tijd: time | None = None,
-        laadstand: int | None = None,
-    ) -> None:
-        """Wijzig het doel voor werkdagen of weekend."""
-        doel = self.doelen[bron]
-        if actief is not None:
-            doel = replace(doel, actief=actief)
-        if tijd is not None:
-            doel = replace(doel, tijd=tijd.replace(second=0, microsecond=0))
-        if laadstand is not None:
-            doel = replace(doel, laadstand=int(laadstand))
-        self.doelen[bron] = doel
+    async def async_bewaar_terugkerend(self, doel: TerugkerendDoel) -> None:
+        """Voeg een terugkerend doel toe, of vervang het doel met hetzelfde id."""
+        doelen = [bestaand for bestaand in self.terugkerend if bestaand.id != doel.id]
+        if len(doelen) == len(self.terugkerend):
+            doelen.append(doel)
+        else:
+            doelen = [doel if bestaand.id == doel.id else bestaand for bestaand in self.terugkerend]
+        self.terugkerend = doelen
         self._bewaar()
         await self.async_refresh()
+
+    async def async_verwijder_terugkerend(self, doel_id: str) -> bool:
+        over = [doel for doel in self.terugkerend if doel.id != doel_id]
+        if len(over) == len(self.terugkerend):
+            return False
+        self.terugkerend = over
+        self._bewaar()
+        await self.async_refresh()
+        return True
 
     async def async_zet_voorverwarmen(self, minuten: int) -> None:
         self.voorverwarmen_min = int(minuten)
@@ -898,8 +890,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
         vertrek = volgend_vertrek(
             nu,
-            self.doelen[DoelBron.WERKDAGEN],
-            self.doelen[DoelBron.WEEKEND],
+            self.terugkerend,
             self.eenmalig,
             dt_util.get_default_time_zone(),
         )

@@ -19,7 +19,7 @@ from homeassistant.core import (
     SupportsResponse,
 )
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -51,7 +51,14 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
-    Platform.TIME,
+]
+
+# Entiteiten van de vaste werkdagen/weekend-doelen; vervangen door
+# terugkerende doelen met weekdagkeuze (alleen nog in het paneel).
+OUDE_DOEL_SLEUTELS = [
+    f"doel_{bron}_{wat}"
+    for bron in ("werkdagen", "weekend")
+    for wat in ("actief", "laadstand", "vertrek")
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -175,9 +182,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) 
     await coordinator.async_config_entry_first_refresh()
     coordinator.async_start_listeners()
     entry.runtime_data = coordinator
+    _verwijder_oude_doel_entiteiten(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _async_registreer_paneel(hass)
     return True
+
+
+def _verwijder_oude_doel_entiteiten(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> None:
+    register = er.async_get(hass)
+    for sleutel in OUDE_DOEL_SLEUTELS:
+        for domein in ("switch", "number", "time"):
+            entity_id = register.async_get_entity_id(domein, DOMAIN, f"{entry.entry_id}_{sleutel}")
+            if entity_id is not None:
+                _LOGGER.info("Oude doel-entiteit %s verwijderd", entity_id)
+                register.async_remove(entity_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> bool:

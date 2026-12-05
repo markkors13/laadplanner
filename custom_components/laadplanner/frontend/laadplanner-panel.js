@@ -25,11 +25,9 @@ const E = {
   voorverwarmen: "number.laadplanner_voorverwarmen",
 };
 const PERIODE = (soort, periode) => `sensor.laadplanner_${soort}_${periode}`;
-const DOEL = (bron, wat) => `${wat === "vertrek" ? "time" : wat === "actief" ? "switch" : "number"}.laadplanner_doel_${bron}_${wat}`;
-const BRONNEN = [
-  ["werkdagen", "Werkdagen", "ma–vr"],
-  ["weekend", "Weekend", "za–zo"],
-];
+const DAGEN = ["ma", "di", "wo", "do", "vr", "za", "zo"];
+// Standaard voor een nieuw terugkerend doel: werkdagen 07:30, 80 %.
+const NIEUW_DOEL = { dagen: [0, 1, 2, 3, 4], tijd: "07:30", laadstand: 80, actief: true };
 
 const STRATEGIEEN = {
   nu_maximaal: ["Nu maximaal", "var(--lp-net)"],
@@ -40,7 +38,7 @@ const STRATEGIEEN = {
   zon: ["Zon", "var(--lp-zon)"],
   onbekend: ["Onbekend", "var(--secondary-text-color)"],
 };
-const BRON_NAMEN = { werkdagen: "Werkdagen", weekend: "Weekend", eenmalig: "Eenmalig" };
+const bronNaam = (v) => (v.bron === "eenmalig" ? "Eenmalig" : v.dagen || "Terugkerend");
 const TABS = [
   ["status", "Status"],
   ["plan", "Plan"],
@@ -373,6 +371,18 @@ class LaadplannerPanel extends HTMLElement {
       case "eenmalig-verwijderen":
         this._eenmaligVerwijderen(waarde);
         break;
+      case "doel-dag":
+        this._doelDag(doel.dataset.doel, Number(waarde));
+        break;
+      case "doel-actief":
+        this._doelWijzigen(doel.dataset.doel, { actief: waarde !== "aan" });
+        break;
+      case "doel-verwijderen":
+        if (confirm("Dit terugkerende doel verwijderen?")) this._doelVerwijderen(doel.dataset.doel);
+        break;
+      case "doel-toevoegen":
+        this._doelBewaren({ ...NIEUW_DOEL }, "doel-nieuw");
+        break;
       case "rendement-reset":
         if (confirm("Het geleerde laadrendement vergeten? De ingestelde startwaarde geldt dan weer.")) {
           this._dienst("laadplanner", "rendement_resetten", {}).then(() => this._laad());
@@ -389,6 +399,11 @@ class LaadplannerPanel extends HTMLElement {
 
   _wijziging(ev) {
     const el = ev.target;
+    if (el.dataset.doel && el.dataset.veld) {
+      if (el.dataset.veld === "tijd" && el.value) this._doelWijzigen(el.dataset.doel, { tijd: el.value.slice(0, 5) });
+      if (el.dataset.veld === "laadstand") this._doelWijzigen(el.dataset.doel, { laadstand: Number(el.value) });
+      return;
+    }
     const id = el.dataset.entiteit;
     if (!id) return;
     if (el.type === "time" && el.value) {
@@ -435,6 +450,60 @@ class LaadplannerPanel extends HTMLElement {
     const data = { vertrek: `${moment.replace("T", " ")}:00` };
     data[this._doelSoort === "km" ? "afstand_km" : "laadstand"] = waarde;
     await this._dienst("laadplanner", "eenmalig_doel_toevoegen", data, "eenmalig");
+    this._laad();
+  }
+
+  // -- terugkerende doelen ---------------------------------------------------
+
+  _doel(id) {
+    return (this._data?.terugkerend || []).find((doel) => doel.id === id);
+  }
+
+  _doelDag(id, dag) {
+    const doel = this._doel(id);
+    if (!doel) return;
+    const dagen = doel.dagen.includes(dag) ? doel.dagen.filter((d) => d !== dag) : [...doel.dagen, dag].sort();
+    if (!dagen.length) {
+      this._melding("Kies minstens één dag.");
+      return;
+    }
+    this._doelWijzigen(id, { dagen });
+  }
+
+  _doelWijzigen(id, wijziging) {
+    const doel = this._doel(id);
+    if (!doel) return;
+    // Direct tonen; de server bevestigt bij het volgende laden.
+    Object.assign(doel, wijziging);
+    this._doelBewaren(doel, id);
+  }
+
+  async _doelBewaren(doel, sleutel) {
+    this._bezig.add(sleutel);
+    this._render();
+    try {
+      await this._hass.callWS({
+        type: "laadplanner/terugkerend_bewaren",
+        ...(doel.id ? { doel_id: doel.id } : {}),
+        dagen: doel.dagen,
+        tijd: doel.tijd,
+        laadstand: doel.laadstand,
+        actief: doel.actief,
+      });
+    } catch (err) {
+      this._melding(foutTekst(err));
+    } finally {
+      this._bezig.delete(sleutel);
+    }
+    this._laad();
+  }
+
+  async _doelVerwijderen(id) {
+    try {
+      await this._hass.callWS({ type: "laadplanner/terugkerend_verwijderen", doel_id: id });
+    } catch (err) {
+      this._melding(foutTekst(err));
+    }
     this._laad();
   }
 
@@ -661,7 +730,7 @@ class LaadplannerPanel extends HTMLElement {
     const vertrek = v
       ? `<section class="kaart held-plan">
           <div>
-            <div class="label">Volgend vertrek · ${esc(BRON_NAMEN[v.bron] || v.bron)}</div>
+            <div class="label">Volgend vertrek · ${esc(bronNaam(v))}</div>
             <div class="groot">${this._dagTijd(v.tijd)}</div>
           </div>
           <div class="doel">
@@ -937,20 +1006,25 @@ class LaadplannerPanel extends HTMLElement {
     const d = this._data;
     const regeling = this._aan(E.regeling);
     const rendement = this._st(E.rendement);
-    const doelen = BRONNEN.map(([bron, naam, dagen]) => {
-      const actief = this._aan(DOEL(bron, "actief"));
-      const tijd = (this._waarde(DOEL(bron, "vertrek")) || "").slice(0, 5);
-      const stand = getal(this._waarde(DOEL(bron, "laadstand"))) ?? 65;
+    const doelen = (d?.terugkerend || []).map((doel) => {
+      const id = esc(doel.id);
+      const bezig = this._bezig.has(doel.id) ? "disabled" : "";
+      const dagknoppen = DAGEN.map((naam, dag) => {
+        const aan = doel.dagen.includes(dag);
+        return `<button class="${aan ? "actief" : ""}" data-actie="doel-dag" data-doel="${id}" data-waarde="${dag}" aria-pressed="${aan}" ${bezig}>${naam}</button>`;
+      }).join("");
       return `<section class="kaart">
         <div class="schakelrij">
-          <div><div class="rij-titel">${naam}</div><div class="sub">${dagen}</div></div>
-          ${this._schakelaar(DOEL(bron, "actief"), actief, `Doel ${naam}`)}
+          <div><div class="rij-titel">${esc(doel.label)} · ${esc(doel.tijd)}</div><div class="sub">Terugkerend doel · ${fmt(doel.laadstand)}%</div></div>
+          <button class="schakelaar ${doel.actief ? "aan" : ""}" role="switch" aria-checked="${doel.actief}" aria-label="Doel ${esc(doel.label)} actief" data-actie="doel-actief" data-doel="${id}" data-waarde="${doel.actief ? "aan" : "uit"}" ${bezig}><span></span></button>
         </div>
-        <div class="formulier ${actief ? "" : "gedimd"}">
-          <label>Vertrektijd<input type="time" value="${esc(tijd)}" data-entiteit="${DOEL(bron, "vertrek")}"></label>
-          <label>Laadstand <output id="stand-${bron}">${fmt(stand)}%</output>
-            <input type="range" min="10" max="100" step="5" value="${stand}" data-entiteit="${DOEL(bron, "laadstand")}" data-toon="stand-${bron}">
+        <div class="formulier ${doel.actief ? "" : "gedimd"}">
+          <div class="dagen" role="group" aria-label="Dagen">${dagknoppen}</div>
+          <label>Vertrektijd<input type="time" value="${esc(doel.tijd)}" data-doel="${id}" data-veld="tijd"></label>
+          <label>Laadstand <output id="stand-${id}">${fmt(doel.laadstand)}%</output>
+            <input type="range" min="10" max="100" step="5" value="${doel.laadstand}" data-doel="${id}" data-veld="laadstand" data-toon="stand-${id}">
           </label>
+          <button class="knop licht" data-actie="doel-verwijderen" data-doel="${id}">Doel verwijderen</button>
         </div>
       </section>`;
     }).join("");
@@ -970,6 +1044,7 @@ class LaadplannerPanel extends HTMLElement {
       <h2 class="tussenkop">Doelen</h2>
       ${this._eenmaligKaart()}
       ${doelen}
+      <button class="knop" data-actie="doel-toevoegen" ${this._bezig.has("doel-nieuw") ? "disabled" : ""}>Terugkerend doel toevoegen</button>
       <section class="kaart">
         <label class="regel">Voorverwarmen vóór vertrek
           <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"> min</span>
@@ -1178,8 +1253,10 @@ const CSS = `
   input[type="time"], input[type="datetime-local"], input[type="number"] {
     min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--lp-rand);
     background: var(--primary-background-color); color: var(--primary-text-color); font: inherit; font-size: 16px;
-    width: 100%;
+    width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; display: block;
   }
+  /* Mobiele browsers geven datum/tijd een eigen minimale breedte; die negeren. */
+  input[type="time"], input[type="datetime-local"] { -webkit-appearance: none; appearance: none; text-align: left; }
   .invoer-eenheid { display: flex; align-items: center; gap: 8px; color: var(--secondary-text-color); }
   .invoer-eenheid input { width: 90px; }
   input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--lp-groen); }
@@ -1187,6 +1264,14 @@ const CSS = `
   .segment { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--lp-rand); border-radius: 22px; overflow: hidden; }
   .segment button { min-height: 40px; border: none; background: transparent; color: var(--primary-text-color); font: inherit; cursor: pointer; }
   .segment button.actief { background: var(--lp-groen); color: #fff; }
+  .dagen { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .dagen button {
+    min-height: 40px; padding: 0; border-radius: 20px; border: 1px solid var(--lp-rand);
+    background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dagen button.actief { background: var(--lp-groen); border-color: var(--lp-groen); color: #fff; }
+  .dagen button:disabled { opacity: .5; }
 
   .gegevens { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
   .gegevens dt { color: var(--secondary-text-color); }

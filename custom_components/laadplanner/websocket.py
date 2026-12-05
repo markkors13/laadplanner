@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, time, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -18,6 +19,7 @@ from .const import (
     EXPORT_BESTAND,
 )
 from .coordinator import LaadplannerCoordinator
+from .doelen import TerugkerendDoel
 from .sessie import naar_csv, per_maand, tarief_op
 from .verloop import bereken_verloop, zon_overschot
 
@@ -43,6 +45,8 @@ def async_registreer(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_data)
     websocket_api.async_register_command(hass, ws_csv)
     websocket_api.async_register_command(hass, ws_eenmalig_verwijderen)
+    websocket_api.async_register_command(hass, ws_terugkerend_bewaren)
+    websocket_api.async_register_command(hass, ws_terugkerend_verwijderen)
 
 
 def _niet_geladen(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
@@ -125,7 +129,12 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "laadstand": vertrek.laadstand,
             "bron": vertrek.bron.value,
             "afstand_km": vertrek.afstand_km,
+            "dagen": vertrek.dagen,
+            "doel_id": vertrek.doel_id,
         },
+        "terugkerend": [
+            {**doel.naar_dict(), "label": doel.label} for doel in coordinator.terugkerend
+        ],
         "doelplan": None
         if plan_ is None
         else {
@@ -225,4 +234,59 @@ async def ws_eenmalig_verwijderen(
         connection.send_error(msg["id"], "ongeldig", "Ongeldige vertrektijd")
         return
     verwijderd = await coordinator.async_verwijder_eenmalig(vertrek)
+    connection.send_result(msg["id"], {"verwijderd": verwijderd})
+
+
+def _tijd(waarde: str) -> time:
+    try:
+        return time.fromisoformat(waarde).replace(second=0, microsecond=0)
+    except ValueError as err:
+        raise vol.Invalid("Ongeldige tijd") from err
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/terugkerend_bewaren",
+        vol.Optional("doel_id"): str,
+        vol.Required("dagen"): vol.All(
+            [vol.All(vol.Coerce(int), vol.Range(min=0, max=6))], vol.Length(min=1)
+        ),
+        vol.Required("tijd"): _tijd,
+        vol.Required("laadstand"): vol.All(vol.Coerce(int), vol.Range(min=10, max=100)),
+        vol.Optional("actief", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_terugkerend_bewaren(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Nieuw terugkerend doel (zonder doel_id) of een bestaand doel wijzigen."""
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    doel = TerugkerendDoel(
+        id=msg.get("doel_id") or uuid.uuid4().hex[:8],
+        dagen=frozenset(msg["dagen"]),
+        tijd=msg["tijd"],
+        laadstand=msg["laadstand"],
+        actief=msg["actief"],
+    )
+    await coordinator.async_bewaar_terugkerend(doel)
+    connection.send_result(msg["id"], {"doel_id": doel.id})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/terugkerend_verwijderen",
+        vol.Required("doel_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_terugkerend_verwijderen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    verwijderd = await coordinator.async_verwijder_terugkerend(msg["doel_id"])
     connection.send_result(msg["id"], {"verwijderd": verwijderd})

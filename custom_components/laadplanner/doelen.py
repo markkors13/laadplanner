@@ -17,36 +17,91 @@ from typing import Any
 class DoelBron(StrEnum):
     """Waar een vertrek vandaan komt."""
 
-    WERKDAGEN = "werkdagen"
-    WEEKEND = "weekend"
+    TERUGKEREND = "terugkerend"
     EENMALIG = "eenmalig"
+
+
+DAGNAMEN = ("ma", "di", "wo", "do", "vr", "za", "zo")
+
+
+def dagen_label(dagen: frozenset[int] | set[int] | tuple[int, ...]) -> str:
+    """Korte omschrijving van weekdagen (0 = maandag): "ma–vr", "ma, di, do"."""
+    gekozen = sorted(set(dagen))
+    if not gekozen:
+        return "geen dagen"
+    if len(gekozen) == 7:
+        return "elke dag"
+    # Aaneengesloten reeks van minstens drie dagen als bereik.
+    if len(gekozen) >= 3 and gekozen == list(range(gekozen[0], gekozen[-1] + 1)):
+        return f"{DAGNAMEN[gekozen[0]]}–{DAGNAMEN[gekozen[-1]]}"
+    return ", ".join(DAGNAMEN[dag] for dag in gekozen)
 
 
 @dataclass(frozen=True, slots=True)
 class TerugkerendDoel:
-    """Doel voor werkdagen (ma–vr) of weekend (za–zo)."""
+    """Doel dat terugkomt op gekozen weekdagen (0 = maandag … 6 = zondag)."""
 
-    actief: bool
+    id: str
+    dagen: frozenset[int]
     tijd: time
     laadstand: int
+    actief: bool = True
+
+    @property
+    def label(self) -> str:
+        return dagen_label(self.dagen)
 
     def naar_dict(self) -> dict[str, Any]:
         return {
-            "actief": self.actief,
+            "id": self.id,
+            "dagen": sorted(self.dagen),
             "tijd": self.tijd.strftime("%H:%M"),
             "laadstand": self.laadstand,
+            "actief": self.actief,
         }
 
     @classmethod
-    def van_dict(cls, data: dict[str, Any], standaard: TerugkerendDoel) -> TerugkerendDoel:
+    def van_dict(cls, data: dict[str, Any]) -> TerugkerendDoel | None:
         try:
+            dagen = frozenset(int(dag) for dag in data["dagen"])
+            if not dagen or not dagen <= set(range(7)):
+                return None
             return cls(
-                actief=bool(data.get("actief", standaard.actief)),
-                tijd=time.fromisoformat(data.get("tijd", standaard.tijd.isoformat())),
-                laadstand=int(data.get("laadstand", standaard.laadstand)),
+                id=str(data["id"]),
+                dagen=dagen,
+                tijd=time.fromisoformat(data["tijd"]),
+                laadstand=int(data["laadstand"]),
+                actief=bool(data.get("actief", True)),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+# Oude opslag (vóór weekdagkeuze): vast doel voor werkdagen en weekend.
+_OUDE_DOELEN = {
+    "werkdagen": (frozenset(range(5)), time(7, 30), 65),
+    "weekend": (frozenset({5, 6}), time(10, 0), 65),
+}
+
+
+def migreer_oude_doelen(doelen: dict[str, Any]) -> list[TerugkerendDoel]:
+    """Zet {"werkdagen": {...}, "weekend": {...}} om naar terugkerende doelen."""
+    uitkomst = []
+    for sleutel, (dagen, tijd, laadstand) in _OUDE_DOELEN.items():
+        oud = doelen.get(sleutel) or {}
+        try:
+            uitkomst.append(
+                TerugkerendDoel(
+                    id=sleutel,
+                    dagen=dagen,
+                    tijd=time.fromisoformat(oud.get("tijd", tijd.isoformat())),
+                    laadstand=int(oud.get("laadstand", laadstand)),
+                    actief=bool(oud.get("actief", False)),
+                )
             )
         except (TypeError, ValueError):
-            return standaard
+            uitkomst.append(TerugkerendDoel(sleutel, dagen, tijd, laadstand, False))
+    return uitkomst
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +143,9 @@ class Vertrek:
     laadstand: int
     bron: DoelBron
     afstand_km: float | None = None
+    # Terugkerend doel: id en dagen ("ma–vr"), voor paneel en sensor.
+    doel_id: str | None = None
+    dagen: str | None = None
 
 
 def _utc(moment: datetime) -> datetime:
@@ -98,8 +156,7 @@ def _utc(moment: datetime) -> datetime:
 
 def volgend_vertrek(
     nu: datetime,
-    werkdagen: TerugkerendDoel,
-    weekend: TerugkerendDoel,
+    terugkerend: Sequence[TerugkerendDoel],
     eenmalig: Sequence[EenmaligDoel],
     tijdzone: tzinfo,
     horizon_dagen: int = 8,
@@ -109,16 +166,25 @@ def volgend_vertrek(
     kandidaten: list[Vertrek] = []
 
     vandaag = nu.astimezone(tijdzone).date()
-    for dag in range(horizon_dagen):
-        datum = vandaag + timedelta(days=dag)
-        doel = werkdagen if datum.weekday() < 5 else weekend
+    for doel in terugkerend:
         if not doel.actief:
             continue
-        moment = datetime.combine(datum, doel.tijd, tzinfo=tijdzone)
-        if _utc(moment) > nu_utc:
-            bron = DoelBron.WERKDAGEN if datum.weekday() < 5 else DoelBron.WEEKEND
-            kandidaten.append(Vertrek(moment, doel.laadstand, bron))
-            break
+        for dag in range(horizon_dagen):
+            datum = vandaag + timedelta(days=dag)
+            if datum.weekday() not in doel.dagen:
+                continue
+            moment = datetime.combine(datum, doel.tijd, tzinfo=tijdzone)
+            if _utc(moment) > nu_utc:
+                kandidaten.append(
+                    Vertrek(
+                        moment,
+                        doel.laadstand,
+                        DoelBron.TERUGKEREND,
+                        doel_id=doel.id,
+                        dagen=doel.label,
+                    )
+                )
+                break
 
     for doel in eenmalig:
         if _utc(doel.vertrek) > nu_utc:

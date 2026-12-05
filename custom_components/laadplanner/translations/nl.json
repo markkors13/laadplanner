@@ -87,12 +87,6 @@
   },
   "entity": {
     "number": {
-      "doel_werkdagen_laadstand": {
-        "name": "Doel werkdagen laadstand"
-      },
-      "doel_weekend_laadstand": {
-        "name": "Doel weekend laadstand"
-      },
       "voorverwarmen": {
         "name": "Voorverwarmen voor vertrek"
       },
@@ -183,20 +177,6 @@
       },
       "boost": {
         "name": "Boost"
-      },
-      "doel_werkdagen_actief": {
-        "name": "Doel werkdagen actief"
-      },
-      "doel_weekend_actief": {
-        "name": "Doel weekend actief"
-      }
-    },
-    "time": {
-      "doel_werkdagen_vertrek": {
-        "name": "Doel werkdagen vertrek"
-      },
-      "doel_weekend_vertrek": {
-        "name": "Doel weekend vertrek"
       }
     }
   },
