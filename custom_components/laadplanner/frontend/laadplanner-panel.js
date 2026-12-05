@@ -493,6 +493,8 @@ class LaadplannerPanel extends HTMLElement {
     const [stratNaam, stratKleur] = STRATEGIEEN[strat?.state] || ["–", "var(--secondary-text-color)"];
     const bereik = getal(this._waarde(this._extern("auto_bereik")));
     const limiet = getal(this._waarde(this._extern("auto_laadlimiet")));
+    const vertrek = this._st(E.vertrek);
+    const doel = getal(vertrek?.attributes?.laadstand);
     const kabel = strat?.attributes?.auto_aangesloten;
     const paal = strat?.attributes?.laadpaal_status;
     const laadstatus = this._waarde(this._extern("auto_laadstatus"));
@@ -520,13 +522,14 @@ class LaadplannerPanel extends HTMLElement {
 
     return `${afwijking}
       <section class="kaart held">
-        ${this._meter(soc, limiet, isMeting)}
+        ${this._meter(soc, limiet, isMeting, doel)}
         <div class="held-info">
           <div class="label">Actieradius</div>
           <div class="groot">${bereik === null ? "–" : fmt(bereik)} <small>km</small></div>
           <div class="label">Laadlimiet auto</div>
           <div class="middel">${limiet === null ? "–" : `${fmt(limiet)}%`}</div>
           <div class="sub">${gemeten}</div>
+          ${doel === null ? "" : `<div class="sub"><i class="stip" style="background:var(--lp-doel)"></i> Doel ${fmt(doel)}% · ${this._dagTijd(vertrek.state)}</div>`}
         </div>
       </section>
 
@@ -591,20 +594,30 @@ class LaadplannerPanel extends HTMLElement {
     );
   }
 
-  _meter(soc, limiet, isMeting) {
+  _meter(soc, limiet, isMeting, doel = null) {
     const r = 52;
     const omtrek = 2 * Math.PI * r;
-    const deel = soc === null ? 0 : Math.max(0, Math.min(100, soc)) / 100;
-    const limietHoek = limiet === null ? null : (Math.max(0, Math.min(100, limiet)) / 100) * 2 * Math.PI - Math.PI / 2;
-    const streep =
-      limietHoek === null
-        ? ""
-        : `<line x1="${60 + (r - 9) * Math.cos(limietHoek)}" y1="${60 + (r - 9) * Math.sin(limietHoek)}" x2="${60 + (r + 9) * Math.cos(limietHoek)}" y2="${60 + (r + 9) * Math.sin(limietHoek)}" class="meter-limiet"/>`;
+    const fractie = (pct) => Math.max(0, Math.min(100, pct)) / 100;
+    const deel = soc === null ? 0 : fractie(soc);
+    // Streepje dwars op de ring bij een percentage (laadlimiet, doel).
+    const streep = (pct, klasse) => {
+      const hoek = fractie(pct) * 2 * Math.PI - Math.PI / 2;
+      return `<line x1="${60 + (r - 9) * Math.cos(hoek)}" y1="${60 + (r - 9) * Math.sin(hoek)}" x2="${60 + (r + 9) * Math.cos(hoek)}" y2="${60 + (r + 9) * Math.sin(hoek)}" class="${klasse}"/>`;
+    };
+    // Oranje boog: wat nog geladen moet worden tot het doel.
+    const doelDeel = doel === null ? 0 : fractie(doel);
+    const boog =
+      doelDeel > deel
+        ? `<circle cx="60" cy="60" r="${r}" class="meter-doel" stroke-dasharray="0 ${deel * omtrek} ${(doelDeel - deel) * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>`
+        : "";
+    const label = `${isMeting ? "Gemeten" : "Geschatte"} laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}${doel === null ? "" : `, doel ${fmt(doel)} procent`}${limiet === null ? "" : `, laadlimiet ${fmt(limiet)} procent`}`;
     return `
-      <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="${isMeting ? "Gemeten" : "Geschatte"} laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}">
+      <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="${label}">
         <circle cx="60" cy="60" r="${r}" class="meter-bak"/>
+        ${boog}
         <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
-        ${streep}
+        ${limiet === null ? "" : streep(limiet, "meter-limiet")}
+        ${doel === null ? "" : streep(doel, "meter-doelstreep")}
         <text x="60" y="62" class="meter-getal">${soc === null ? "–" : fmt(soc)}<tspan class="meter-pct">%</tspan></text>
         <text x="60" y="82" class="meter-label">${isMeting ? "gemeten" : "geschat"}</text>
       </svg>`;
@@ -995,6 +1008,7 @@ const CSS = `
     --lp-zon: #f2b705;
     --lp-net: #4a90e2;
     --lp-groen: var(--success-color, #2fb46e);
+    --lp-doel: #f57c00;
     --lp-rand: var(--divider-color, rgba(127,127,127,.25));
     --lp-kaart: var(--card-background-color, var(--ha-card-background, #fff));
     display: flex;
@@ -1077,6 +1091,8 @@ const CSS = `
   .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; }
   .meter-vulling { fill: none; stroke: var(--lp-groen); stroke-width: 10; stroke-linecap: round; transition: stroke-dasharray .6s; }
   .meter-limiet { stroke: var(--primary-text-color); stroke-width: 2; opacity: .6; }
+  .meter-doel { fill: none; stroke: var(--lp-doel); stroke-width: 10; opacity: .45; transition: stroke-dasharray .6s; }
+  .meter-doelstreep { stroke: var(--lp-doel); stroke-width: 3; stroke-linecap: round; }
   .meter-getal { text-anchor: middle; font-size: 28px; font-weight: 500; fill: var(--primary-text-color); }
   .meter-pct { font-size: 14px; }
   .meter-label { text-anchor: middle; font-size: 11px; fill: var(--secondary-text-color); }
