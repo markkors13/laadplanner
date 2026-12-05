@@ -124,6 +124,7 @@ class LaadplannerPanel extends HTMLElement {
     this._tab = (location.hash || "").replace("#", "") || "status";
     if (!TABS.some(([id]) => id === this._tab)) this._tab = "status";
     this._data = null;
+    this._boostMelding = null;
     this._fout = null;
     this._sleutel = "";
     this._uitgesteld = false;
@@ -352,6 +353,7 @@ class LaadplannerPanel extends HTMLElement {
         this._scroll.scrollTop = 0;
         break;
       case "schakel":
+        if (waarde === E.boost && !this._aan(E.boost) && this._boostNietNodig()) break;
         this._dienst("switch", this._aan(waarde) ? "turn_off" : "turn_on", { entity_id: waarde }, waarde);
         break;
       case "meer":
@@ -615,9 +617,9 @@ class LaadplannerPanel extends HTMLElement {
           <span class="knop-titel">${numax ? "Maximaal laden staat aan" : "Maximaal laden"}</span>
           <span class="knop-sub">${numax ? "Tik om te stoppen" : "Vol vermogen: Net + evt. zonne-energie"}</span>
         </button>
-        <button class="knop-groot ${boost ? "aan" : ""}" data-actie="schakel" data-waarde="${E.boost}" aria-pressed="${boost}" ${this._bezig.has(E.boost) ? "disabled" : ""}>
-          <span class="knop-titel">${boost ? `Boost tot ${fmt(boostDoel)}% staat aan` : `Boost tot ${fmt(boostDoel)}%`}</span>
-          <span class="knop-sub">${boost ? "Tik om te stoppen" : `Vol vermogen tot ${fmt(boostDoel)}%, daarna zon`}</span>
+        <button class="knop-groot ${boost ? "aan" : this._boostMelding ? "niet-nodig" : ""}" data-actie="schakel" data-waarde="${E.boost}" aria-pressed="${boost}" ${this._bezig.has(E.boost) ? "disabled" : ""}>
+          <span class="knop-titel">${boost ? `Boost tot ${fmt(boostDoel)}% staat aan` : this._boostMelding ? "Boost niet nodig" : `Boost tot ${fmt(boostDoel)}%`}</span>
+          <span class="knop-sub" role="status">${boost ? "Tik om te stoppen" : this._boostMelding ? esc(this._boostMelding) : `Vol vermogen tot ${fmt(boostDoel)}%, daarna zon`}</span>
         </button>
       </div>
 
@@ -650,6 +652,30 @@ class LaadplannerPanel extends HTMLElement {
         </div>
         <span class="chip ${regeling ? "goed" : ""}">${regeling ? "ingeschakeld" : "uitgeschakeld"}</span>
       </section>`;
+  }
+
+  // Boost aanzetten heeft geen zin als de laadstand het doel of de laadlimiet
+  // van de auto al haalt (de Laadplanner zet hem dan direct weer uit). Toon
+  // dat een paar seconden in de knop zelf.
+  _boostNietNodig() {
+    const soc = getal(this._waarde(E.soc));
+    const doel = getal(this._waarde(E.boostDoel));
+    const limiet = getal(this._waarde(this._extern("auto_laadlimiet")));
+    if (soc === null || doel === null) return false;
+    const plafond = limiet === null ? doel : Math.min(doel, limiet);
+    if (soc < plafond - 0.5) return false;
+    const reden =
+      limiet !== null && limiet < doel
+        ? `Al ${fmt(soc)}%; laadlimiet auto is ${fmt(limiet)}%`
+        : `Al ${fmt(soc)}%; boostdoel is ${fmt(doel)}%`;
+    clearTimeout(this._boostTimer);
+    this._boostMelding = reden;
+    this._render();
+    this._boostTimer = setTimeout(() => {
+      this._boostMelding = null;
+      this._render();
+    }, 4000);
+    return true;
   }
 
   _paalStatus(status) {
@@ -1186,7 +1212,8 @@ const CSS = `
     font: inherit; text-align: left; cursor: pointer;
   }
   .knop-groot.aan { background: var(--lp-net); color: #fff; }
-  .knop-groot.aan .knop-sub { color: rgba(255,255,255,.85); }
+  .knop-groot.aan .knop-sub, .knop-groot.niet-nodig .knop-sub { color: rgba(255,255,255,.85); }
+  .knop-groot.niet-nodig { background: var(--lp-doel); border-color: var(--lp-doel); color: #fff; transition: background .2s; }
   .knop-duo { display: grid; grid-template-columns: 1fr; gap: 12px; }
   @media (min-width: 600px) { .knop-duo { grid-template-columns: 1fr 1fr; } }
   .knop-titel { font-size: 18px; font-weight: 500; }
