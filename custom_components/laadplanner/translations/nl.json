@@ -69,8 +69,8 @@
         },
         "data_description": {
           "net": "All-in prijs per kWh, inclusief belasting.",
-          "teruglever_vergoeding": "Wat je per teruggeleverde kWh krijgt.",
-          "teruglever_kosten": "Wat je per teruggeleverde kWh betaalt. Zon in de auto kost vergoeding min kosten."
+          "teruglever_vergoeding": "Vergoeding per teruggeleverde kWh.",
+          "teruglever_kosten": "Kosten per teruggeleverde kWh. Zonnestroom in de auto kost de vergoeding minus deze kosten."
         }
       },
       "zon": {

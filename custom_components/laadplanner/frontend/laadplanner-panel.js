@@ -535,7 +535,7 @@ class LaadplannerPanel extends HTMLElement {
 
       <button class="knop-groot ${numax ? "aan" : ""}" data-actie="schakel" data-waarde="${E.numax}" ${this._bezig.has(E.numax) ? "disabled" : ""}>
         <span class="knop-titel">${numax ? "Nu maximaal laden staat aan" : "Nu maximaal laden"}</span>
-        <span class="knop-sub">${numax ? "Tik om te stoppen; gaat ook uit bij loskoppelen" : "Vol vermogen van het net tot je loskoppelt"}</span>
+        <span class="knop-sub">${numax ? "Tik om te stoppen; schakelt automatisch uit bij loskoppelen" : "Vol vermogen van het net totdat het voertuig losgekoppeld wordt"}</span>
       </button>
 
       <section class="raster">
@@ -563,7 +563,7 @@ class LaadplannerPanel extends HTMLElement {
       <section class="kaart schakelrij">
         <div>
           <div class="rij-titel">Laadregeling</div>
-          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan. Aanzetten kan bij Instellingen."}</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan. Inschakelen via Instellingen."}</div>
         </div>
         <span class="chip ${regeling ? "goed" : ""}">${regeling ? "ingeschakeld" : "uitgeschakeld"}</span>
       </section>`;
@@ -645,7 +645,7 @@ class LaadplannerPanel extends HTMLElement {
             ${v.afstand_km ? `<div class="sub">${fmt(v.afstand_km)} km</div>` : ""}
           </div>
         </section>`
-      : `<section class="kaart"><h2>Geen vertrek gepland</h2><p class="sub">Zet een doel aan of voeg een eenmalig doel toe bij Instellingen. Tot die tijd laadt de auto alleen op zon.</p></section>`;
+      : `<section class="kaart"><h2>Geen vertrek gepland</h2><p class="sub">Activeer een doel of voeg een eenmalig doel toe via Instellingen. Tot die tijd laadt de auto uitsluitend op zon.</p></section>`;
 
     const cijfers = p
       ? `<section class="raster">
@@ -673,7 +673,7 @@ class LaadplannerPanel extends HTMLElement {
           <span><i style="background:var(--lp-net)"></i>netladen</span>
           <span><i class="lijn"></i>laadstand</span>
         </div>
-        ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Aanzetten kan in de opties.</p>'}
+        ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Inschakelen via de opties.</p>'}
       </section>`;
   }
 
@@ -936,7 +936,7 @@ class LaadplannerPanel extends HTMLElement {
       <section class="kaart schakelrij">
         <div>
           <div class="rij-titel">Laadregeling actief</div>
-          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: alleen meekijken. Zet EVCC eerst uit voordat je dit aanzet."}</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: alleen meekijken. Schakel EVCC uit voordat de laadregeling wordt ingeschakeld."}</div>
         </div>
         ${this._schakelaar(E.regeling, regeling, "Laadregeling actief")}
       </section>
@@ -967,7 +967,7 @@ class LaadplannerPanel extends HTMLElement {
           ${this._hass?.user?.is_admin ? '<button class="knop" data-actie="opties">Opties wijzigen</button>' : ""}
           ${rendement?.attributes?.bron === "geleerd" ? '<button class="knop licht" data-actie="rendement-reset">Rendement resetten</button>' : ""}
         </div>
-        <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken wijzig je in de opties van de integratie.</p>
+        <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken zijn te wijzigen in de opties van de integratie.</p>
       </section>`;
   }
 }

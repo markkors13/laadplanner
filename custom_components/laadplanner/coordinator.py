@@ -474,8 +474,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             persistent_notification.async_create(
                 self.hass,
                 "De limietbron van de Peblar is `local_modbus_api`: een ander "
-                "systeem (waarschijnlijk EVCC) stuurt de lader nog aan. Zet dat "
-                "eerst uit, anders sturen beide tegelijk.",
+                "systeem (waarschijnlijk EVCC) stuurt de lader nog aan. Schakel "
+                "dat systeem eerst uit; anders sturen beide de lader tegelijk aan.",
                 title="Laadplanner",
                 notification_id=MELDING_MODBUS,
             )
