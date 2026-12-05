@@ -686,7 +686,7 @@ class LaadplannerPanel extends HTMLElement {
       <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="${label}">
         <circle cx="60" cy="60" r="${r}" class="meter-bak" stroke-dasharray="${limietDeel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
         ${boog}
-        <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
+        ${deel > 0 ? `<circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>` : ""}
         ${doel === null ? "" : streep(doel, "meter-doelstreep")}
         <text x="60" y="62" class="meter-getal">${soc === null ? "–" : fmt(soc)}<tspan class="meter-pct">%</tspan></text>
         <text x="60" y="82" class="meter-label">${isMeting ? "gemeten" : "geschat"}</text>
