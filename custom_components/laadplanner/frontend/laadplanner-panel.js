@@ -1164,9 +1164,9 @@ const CSS = `
   .held { display: grid; grid-template-columns: minmax(120px, 160px) 1fr; gap: 16px; align-items: center; }
   .held-info .groot { margin-bottom: 4px; }
   .meter { width: 100%; height: auto; }
-  .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; }
+  .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; stroke-linecap: round; }
   .meter-vulling { fill: none; stroke: var(--lp-groen); stroke-width: 10; stroke-linecap: round; transition: stroke-dasharray .6s; }
-  .meter-doel { fill: none; stroke: var(--lp-doel); stroke-width: 10; opacity: .45; transition: stroke-dasharray .6s; }
+  .meter-doel { fill: none; stroke: var(--lp-doel); stroke-width: 10; stroke-linecap: round; opacity: .45; transition: stroke-dasharray .6s; }
   .meter-doelstreep { stroke: var(--lp-doel); stroke-width: 3; stroke-linecap: round; }
   .meter-getal { text-anchor: middle; font-size: 28px; font-weight: 500; fill: var(--primary-text-color); }
   .meter-pct { font-size: 14px; }
