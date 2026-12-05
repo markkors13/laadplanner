@@ -54,7 +54,8 @@
           "netblok": "Netblokken (schedule-helper)",
           "max_stroom": "Maximale laadstroom per fase",
           "hysterese_min": "Minimale duur van een strategie",
-          "interval_s": "Update-interval"
+          "interval_s": "Update-interval",
+          "melding_dienst": "Pushmeldingen naar"
         }
       },
       "tarief": {

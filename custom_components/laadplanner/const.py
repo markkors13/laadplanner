@@ -72,6 +72,9 @@ CONF_RENDEMENT_PCT = "rendement_pct"
 CONF_MARGE_MIN = "marge_min"
 CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
+# notify-dienst voor pushmeldingen, bijv. "notify.mobile_app_telefoon".
+# Ontbreekt de sleutel: de enige mobile_app-dienst; "" = geen push.
+CONF_MELDING_DIENST = "melding_dienst"
 # Lijst van tarieven met ingangsdatum (zie sessie.Tarief).
 CONF_TARIEVEN = "tarieven"
 # Zonnevoorspelling (fase 4).
@@ -127,6 +130,7 @@ ONBEREIKBAAR_MELDING_NA_S = 5 * 60
 MELDING_ONBEREIKBAAR = f"{DOMAIN}_peblar_onbereikbaar"
 MELDING_MODBUS = f"{DOMAIN}_modbus_actief"
 MELDING_ONHAALBAAR = f"{DOMAIN}_doel_onhaalbaar"
+MELDING_AFWIJKING = f"{DOMAIN}_instelling_afwijkend"
 
 OPSLAG_SLEUTEL = DOMAIN
 OPSLAG_VERSIE = 1

@@ -7,6 +7,8 @@ from datetime import datetime, time, timedelta
 import logging
 from typing import Any
 
+import voluptuous as vol
+
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -28,7 +30,9 @@ from .actuator import (
     PeblarInstellingen,
     PeblarToestand,
     Rol,
+    Herstelbewaking,
     benodigde_aanroepen,
+    beschrijf_afwijking,
     gewenste_instellingen,
 )
 from .const import (
@@ -65,7 +69,10 @@ from .const import (
     DOMAIN,
     EVENT_SESSIE,
     EXPORT_BESTAND,
+    CONF_MELDING_DIENST,
+    MELDING_AFWIJKING,
     MELDING_MODBUS,
+    PANEEL_URL,
     MELDING_ONBEREIKBAAR,
     MELDING_ONHAALBAAR,
     ONBEREIKBAAR_MELDING_NA_S,
@@ -93,6 +100,7 @@ from .const import (
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
 )
+from .config_flow import standaard_meldingsdienst
 from .doelen import (
     DoelBron,
     EenmaligDoel,
@@ -185,6 +193,8 @@ class LaadplannerData:
     rendement_metingen: int = 0
     rendement_laatste_meting: float | None = None
     zon_voorspelling: bool = False
+    # Peblar volgt het plan niet (na herhaald terugzetten); leesbare uitleg.
+    afwijking: str | None = None
 
 
 class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
@@ -210,6 +220,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._melding_onhaalbaar_voor: datetime | None = None
         self._laatst_geschreven: PeblarInstellingen | None = None
         self._geschreven_op: datetime | None = None
+        self._herstel = Herstelbewaking()
+        self._afwijking: str | None = None
         self._laatste_poll: datetime | None = None
         self._tellermetingen: list[TellerMeting] = []
 
@@ -450,6 +462,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         """Hoofdschakelaar."""
         self.regeling_actief = aan
         self._laatst_geschreven = None
+        self._herstel.reset()
+        if not aan:
+            self._afwijking_opgelost()
         if aan and self._state(CONF_PEBLAR_LIMIETBRON) == PEBLAR_LIMIETBRON_MODBUS:
             _LOGGER.warning(
                 "Limietbron van de Peblar is %s: een ander systeem (EVCC?) stuurt "
@@ -536,11 +551,64 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     # -- cyclus -------------------------------------------------------------
 
+    # -- meldingen ----------------------------------------------------------
+
+    @property
+    def _meldingsdienst(self) -> str | None:
+        """notify-dienst voor push; None = alleen een melding in HA."""
+        if CONF_MELDING_DIENST in self.config_entry.options:
+            dienst = self.config_entry.options[CONF_MELDING_DIENST]
+        else:
+            dienst = standaard_meldingsdienst(self.hass)
+        if not dienst or "." not in dienst:
+            return None
+        return dienst
+
+    def _meld(self, melding_id: str, tekst: str) -> None:
+        """Melding in HA en (als ingesteld) een pushmelding op de telefoon."""
+        persistent_notification.async_create(
+            self.hass, tekst, title="Laadplanner", notification_id=melding_id
+        )
+        self._push(
+            {
+                "title": "Laadplanner",
+                "message": tekst,
+                # tag: dezelfde melding vervangt de vorige en kan weer weg.
+                "data": {
+                    "tag": melding_id,
+                    "group": "laadplanner",
+                    "url": f"/{PANEEL_URL}",
+                    "clickAction": f"/{PANEEL_URL}",
+                    "push": {"interruption-level": "time-sensitive"},
+                },
+            }
+        )
+
+    def _meld_weg(self, melding_id: str) -> None:
+        persistent_notification.async_dismiss(self.hass, melding_id)
+        self._push({"message": "clear_notification", "data": {"tag": melding_id}})
+
+    def _push(self, data: dict[str, Any]) -> None:
+        dienst = self._meldingsdienst
+        if dienst is None:
+            return
+        domein, naam = dienst.split(".", 1)
+
+        async def _verstuur() -> None:
+            try:
+                await self.hass.services.async_call(domein, naam, data, blocking=True)
+            except (HomeAssistantError, vol.Invalid) as err:
+                _LOGGER.warning("Pushmelding via %s mislukt: %s", dienst, err)
+
+        self.config_entry.async_create_background_task(
+            self.hass, _verstuur(), f"{DOMAIN}_push"
+        )
+
     def _bijwerken_bereikbaarheid(self, beschikbaar: bool, nu: datetime) -> None:
         if beschikbaar:
             self._onbereikbaar_sinds = None
             if self._melding_onbereikbaar:
-                persistent_notification.async_dismiss(self.hass, MELDING_ONBEREIKBAAR)
+                self._meld_weg(MELDING_ONBEREIKBAAR)
                 self._melding_onbereikbaar = False
             return
         if self._onbereikbaar_sinds is None:
@@ -549,12 +617,10 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             not self._melding_onbereikbaar
             and (nu - self._onbereikbaar_sinds).total_seconds() >= ONBEREIKBAAR_MELDING_NA_S
         ):
-            persistent_notification.async_create(
-                self.hass,
+            self._meld(
+                MELDING_ONBEREIKBAAR,
                 "De Peblar is al meer dan 5 minuten niet bereikbaar. De Laadplanner "
                 "stuurt niets aan tot hij terug is.",
-                title="Laadplanner",
-                notification_id=MELDING_ONBEREIKBAAR,
             )
             self._melding_onbereikbaar = True
 
@@ -726,20 +792,18 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
         if not onhaalbaar:
             if self._melding_onhaalbaar_voor is not None:
-                persistent_notification.async_dismiss(self.hass, MELDING_ONHAALBAAR)
+                self._meld_weg(MELDING_ONHAALBAAR)
                 self._melding_onhaalbaar_voor = None
             return
         assert plan_ is not None
         if self._melding_onhaalbaar_voor == plan_.vertrek.tijd:
             return
-        persistent_notification.async_create(
-            self.hass,
+        self._meld(
+            MELDING_ONHAALBAAR,
             f"Het doel van {plan_.vertrek.laadstand}% om "
             f"{plan_.vertrek.tijd.strftime('%H:%M')} is niet meer haalbaar. "
             f"Verwachte laadstand bij vertrek: {plan_.verwachte_laadstand:.0f}%. "
             "De auto laadt nu op vol vermogen.",
-            title="Laadplanner",
-            notification_id=MELDING_ONHAALBAAR,
         )
         self._melding_onhaalbaar_voor = plan_.vertrek.tijd
 
@@ -818,6 +882,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             await self._async_aansturen(beslissing.strategie)
         else:
             self._laatst_geschreven = None
+            self._afwijking_opgelost()
         self._bijwerken_melding_onhaalbaar(beslissing, aangesloten)
         await self._async_poll_auto(nu, status)
 
@@ -847,15 +912,19 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             rendement_metingen=self.rendement_metingen,
             rendement_laatste_meting=self.rendement_laatste_meting,
             zon_voorspelling=bool(zon_perioden),
+            afwijking=self._afwijking,
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:
         gewenst = gewenste_instellingen(strategie, self._max_stroom)
         if gewenst is None:
             return
-        aanroepen = benodigde_aanroepen(gewenst, self._toestand())
+        huidig = self._toestand()
+        aanroepen = benodigde_aanroepen(gewenst, huidig)
         if not aanroepen:
             self._laatst_geschreven = gewenst
+            self._herstel.reset()
+            self._afwijking_opgelost()
             return
         nu = dt_util.utcnow()
         if (
@@ -866,15 +935,47 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             # De Peblar meldt zijn nieuwe stand met vertraging; niet dubbel schrijven.
             return
         if self._laatst_geschreven == gewenst:
-            _LOGGER.warning(
-                "Peblar-instellingen zijn buiten de Laadplanner om gewijzigd; "
-                "terugzetten (%s)",
-                ", ".join(a.rol for a in aanroepen),
-            )
+            # Al geschreven en toch weer anders: terugzetten, maar niet eindeloos.
+            if self._herstel.opgegeven:
+                self._afwijking_gemeld(beschrijf_afwijking(aanroepen, gewenst, huidig))
+                if not self._herstel.mag_herstellen(nu):
+                    return
+                _LOGGER.info("Peblar volgt het plan nog steeds niet; nieuwe poging")
+            else:
+                _LOGGER.warning(
+                    "Peblar-instellingen zijn buiten de Laadplanner om gewijzigd; "
+                    "terugzetten (%s)",
+                    ", ".join(a.rol for a in aanroepen),
+                )
+            self._herstel.poging(nu)
+        else:
+            # Nieuwe gewenste stand: opnieuw tellen.
+            self._herstel.reset()
         for aanroep in aanroepen:
             await self._async_uitvoeren(aanroep)
         self._laatst_geschreven = gewenst
         self._geschreven_op = nu
+
+    def _afwijking_gemeld(self, beschrijving: str) -> None:
+        if self._afwijking == beschrijving:
+            return
+        eerste = self._afwijking is None
+        self._afwijking = beschrijving
+        _LOGGER.warning("Peblar volgt het plan niet: %s", beschrijving)
+        if eerste:
+            self._meld(
+                MELDING_AFWIJKING,
+                f"De laadpaal volgt het plan niet: {beschrijving}. Terugzetten is "
+                f"{self._herstel.pogingen} keer mislukt; de Laadplanner probeert het "
+                "nog eens per kwartier. Is de instelling in de Peblar-app gewijzigd?",
+            )
+
+    def _afwijking_opgelost(self) -> None:
+        if self._afwijking is None:
+            return
+        _LOGGER.info("Peblar volgt het plan weer")
+        self._afwijking = None
+        self._meld_weg(MELDING_AFWIJKING)
 
     async def _async_uitvoeren(self, aanroep: Aanroep) -> None:
         entity_id = self._entiteit(ROL_NAAR_CONF[aanroep.rol])

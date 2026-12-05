@@ -8,6 +8,7 @@ Alleen wat afwijkt wordt geschreven, om de flash van de lader te sparen.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -16,6 +17,11 @@ from .planner import Strategie
 
 # Getallen die minder dan dit verschillen gelden als gelijk.
 TOLERANTIE = 0.5
+
+# Zo vaak zet de Laadplanner een afwijkende instelling terug; daarna een
+# melding en alleen nog af en toe een nieuwe poging (spaart de flash).
+MAX_HERSTELPOGINGEN = 3
+HERSTEL_PAUZE = timedelta(minutes=15)
 
 # Strategieën die met vol vermogen van het net laden (Peblar `default`).
 NETLADEN: frozenset[Strategie] = frozenset(
@@ -122,3 +128,67 @@ def benodigde_aanroepen(
         service = "turn_on" if gewenst.laden_aan else "turn_off"
         aanroepen.append(Aanroep("switch", service, Rol.LADEN))
     return aanroepen
+
+
+_ROL_NAMEN = {
+    Rol.MODUS: "laadmodus",
+    Rol.STROOM: "laadstroom",
+    Rol.NET_DOEL: "net-doel",
+    Rol.LADEN: "laden",
+}
+
+
+def _tekst(waarde: Any, eenheid: str = "") -> str:
+    if waarde is None:
+        return "onbekend"
+    if isinstance(waarde, bool):
+        return "aan" if waarde else "uit"
+    if isinstance(waarde, float):
+        return f"{waarde:g}{eenheid}"
+    return f"{waarde}{eenheid}"
+
+
+def beschrijf_afwijking(
+    aanroepen: list[Aanroep], gewenst: PeblarInstellingen, huidig: PeblarToestand
+) -> str:
+    """Leesbare opsomming: 'laadmodus default (verwacht custom_solar), ...'."""
+    paren = {
+        Rol.MODUS: (huidig.modus, gewenst.modus, ""),
+        Rol.STROOM: (huidig.stroom_a, gewenst.stroom_a, " A"),
+        Rol.NET_DOEL: (huidig.net_doel_w, gewenst.net_doel_w, " W"),
+        Rol.LADEN: (huidig.laden_aan, gewenst.laden_aan, ""),
+    }
+    delen = []
+    for aanroep in aanroepen:
+        nu_, verwacht, eenheid = paren[aanroep.rol]
+        delen.append(
+            f"{_ROL_NAMEN[aanroep.rol]} {_tekst(nu_, eenheid)} "
+            f"(verwacht {_tekst(verwacht, eenheid)})"
+        )
+    return ", ".join(delen)
+
+
+@dataclass(slots=True)
+class Herstelbewaking:
+    """Telt hoe vaak dezelfde gewenste stand opnieuw geschreven moest worden."""
+
+    pogingen: int = 0
+    laatste_poging: datetime | None = None
+
+    @property
+    def opgegeven(self) -> bool:
+        return self.pogingen >= MAX_HERSTELPOGINGEN
+
+    def reset(self) -> None:
+        self.pogingen = 0
+        self.laatste_poging = None
+
+    def mag_herstellen(self, nu: datetime) -> bool:
+        """Na MAX_HERSTELPOGINGEN alleen nog eens per HERSTEL_PAUZE."""
+        if not self.opgegeven:
+            return True
+        return self.laatste_poging is None or nu - self.laatste_poging >= HERSTEL_PAUZE
+
+    def poging(self, nu: datetime) -> None:
+        self.pogingen += 1
+        self.laatste_poging = nu

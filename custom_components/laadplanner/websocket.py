@@ -137,6 +137,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "effectief_doel": plan_.effectief_doel,
         },
         "zon_actief": zon_actief,
+        "afwijking": None if data is None else data.afwijking,
         "zon": zon,
         "verloop": verloop,
         "laadlimiet": limiet,

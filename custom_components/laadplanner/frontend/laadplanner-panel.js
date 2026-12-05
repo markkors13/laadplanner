@@ -503,8 +503,14 @@ class LaadplannerPanel extends HTMLElement {
     const gemeten = socAttr.gemeten_op
       ? `Gemeten ${fmt(socAttr.gemeten)}% · ${this._dagTijd(socAttr.gemeten_op)}${socAttr.verouderd ? ' · <span class="chip waarschuwing">verouderd</span>' : ""}`
       : "Nog geen meting";
+    const afwijking = regeling && this._data?.afwijking
+      ? `<section class="kaart waarschuwing">
+          <div class="rij-titel">Laadpaal volgt het plan niet</div>
+          <p class="sub">${esc(this._data.afwijking)}. Terugzetten lukte herhaaldelijk niet; de Laadplanner probeert het elk kwartier opnieuw.</p>
+        </section>`
+      : "";
 
-    return `
+    return `${afwijking}
       <section class="kaart held">
         ${this._meter(soc, limiet)}
         <div class="held-info">
