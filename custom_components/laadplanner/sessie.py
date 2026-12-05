@@ -91,10 +91,14 @@ def tarief_op(tarieven: Sequence[Tarief], datum: date) -> Tarief:
 # -- vermogen splitsen ------------------------------------------------------
 
 
-def splits_vermogen(laad_w: float | None, p1_w: float | None) -> tuple[float, float]:
+def splits_vermogen(
+    laad_w: float | None, p1_w: float | None, pv_w: float | None = None
+) -> tuple[float, float]:
     """(zon, net) in W. Aanname: zonnestroom gaat eerst naar het huis.
 
     net = min(max(P1-import, 0), laadvermogen); zon = laadvermogen − net.
+    Zon is nooit meer dan de PV-opwek: loopt P1 achter op de laadpaal (net na
+    het starten van het laden), dan telt het verschil als net en niet als zon.
     Zonder P1-waarde telt alles als net (veilige kant voor de kosten).
     """
     if laad_w is None or laad_w <= 0:
@@ -102,7 +106,10 @@ def splits_vermogen(laad_w: float | None, p1_w: float | None) -> tuple[float, fl
     if p1_w is None:
         return 0.0, float(laad_w)
     net = min(max(p1_w, 0.0), laad_w)
-    return float(laad_w - net), float(net)
+    zon = laad_w - net
+    if pv_w is not None:
+        zon = min(zon, max(pv_w, 0.0))
+    return float(zon), float(laad_w - zon)
 
 
 # -- actieve sessie ---------------------------------------------------------
@@ -149,6 +156,7 @@ class ActieveSessie:
         p1_w: float | None,
         teller_kwh: float | None,
         ere_eur: float | None,
+        pv_w: float | None = None,
     ) -> tuple[float, float]:
         """Integreer sinds de vorige meting (links-Riemann) en sla de nieuwe op.
 
@@ -164,7 +172,7 @@ class ActieveSessie:
                 self.kwh_zon += dzon
                 self.kwh_net += dnet
 
-        zon_w, net_w = splits_vermogen(laad_w, p1_w)
+        zon_w, net_w = splits_vermogen(laad_w, p1_w, pv_w)
         if laad_w is not None and laad_w > 0:
             self.laatst_geladen_op = nu
             if p1_w is None:

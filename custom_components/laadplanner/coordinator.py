@@ -634,6 +634,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             return
         laad_w = self._vermogen_w(CONF_PEBLAR_VERMOGEN)
         p1_w = self._vermogen_w(CONF_NET_VERMOGEN)
+        pv_w = self._vermogen_w(CONF_PV_VERMOGEN)
         teller = self.getal(CONF_PEBLAR_ENERGIE_TOTAAL)
         ere = self.getal(CONF_ERE)
         sessie = self.actieve_sessie
@@ -644,7 +645,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                     start=nu, laadstand_begin=laadstand_begin
                 )
                 _LOGGER.info("Laadsessie gestart")
-            self._tel_op(*sessie.verwerk(nu, laad_w, p1_w, teller, ere))
+            self._tel_op(*sessie.verwerk(nu, laad_w, p1_w, teller, ere, pv_w))
             self._bewaar(60)
             return
 

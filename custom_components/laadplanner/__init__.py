@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from pathlib import Path
 
@@ -144,6 +145,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def _async_registreer_paneel(hass: HomeAssistant) -> None:
     versie = (await async_get_integration(hass, DOMAIN)).version
+    extra = {}
+    # Het paneel zet zelf de statusbalk-ruimte in de kop. Nieuwere HA-versies
+    # voegen die anders ook nog eens rond het paneel toe (dubbele ruimte).
+    if "handle_safe_area" in inspect.signature(panel_custom.async_register_panel).parameters:
+        extra["handle_safe_area"] = True
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEEL_URL,
@@ -153,6 +159,7 @@ async def _async_registreer_paneel(hass: HomeAssistant) -> None:
         # Versie in de URL: na een update laadt de browser het nieuwe paneel.
         module_url=f"{PANEEL_STATISCH}/{PANEEL_BESTAND}?v={versie}",
         require_admin=False,
+        **extra,
     )
 
 

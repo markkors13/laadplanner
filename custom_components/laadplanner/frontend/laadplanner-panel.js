@@ -553,10 +553,10 @@ class LaadplannerPanel extends HTMLElement {
 
       <section class="kaart schakelrij">
         <div>
-          <div class="rij-titel">Laadregeling actief</div>
-          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan."}</div>
+          <div class="rij-titel">Laadregeling</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan. Aanzetten kan bij Instellingen."}</div>
         </div>
-        ${this._schakelaar(E.regeling, regeling)}
+        <span class="chip ${regeling ? "goed" : ""}">${regeling ? "ingeschakeld" : "uitgeschakeld"}</span>
       </section>`;
   }
 
@@ -636,7 +636,7 @@ class LaadplannerPanel extends HTMLElement {
             ${v.afstand_km ? `<div class="sub">${fmt(v.afstand_km)} km</div>` : ""}
           </div>
         </section>`
-      : `<section class="kaart"><h2>Geen vertrek gepland</h2><p class="sub">Zet een doel aan bij Instellingen of voeg hieronder een eenmalig doel toe. Tot die tijd laadt de auto alleen op zon.</p></section>`;
+      : `<section class="kaart"><h2>Geen vertrek gepland</h2><p class="sub">Zet een doel aan of voeg een eenmalig doel toe bij Instellingen. Tot die tijd laadt de auto alleen op zon.</p></section>`;
 
     const cijfers = p
       ? `<section class="raster">
@@ -665,8 +665,7 @@ class LaadplannerPanel extends HTMLElement {
           <span><i class="lijn"></i>laadstand</span>
         </div>
         ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Aanzetten kan in de opties.</p>'}
-      </section>
-      ${this._eenmaligKaart()}`;
+      </section>`;
   }
 
   _planGrafiek(breedte) {
@@ -934,6 +933,7 @@ class LaadplannerPanel extends HTMLElement {
       </section>
 
       <h2 class="tussenkop">Doelen</h2>
+      ${this._eenmaligKaart()}
       ${doelen}
       <section class="kaart">
         <label class="regel">Voorverwarmen vóór vertrek
@@ -973,6 +973,11 @@ const CSS = `
     display: flex;
     flex-direction: column;
     height: 100%;
+    /* Het paneel regelt de safe area zelf (handle_safe_area); links/rechts
+       vangt de zijbalk zijn eigen kant al op. */
+    padding-left: var(--safe-area-content-inset-left, 0px);
+    padding-right: var(--safe-area-content-inset-right, 0px);
+    box-sizing: border-box;
     background: var(--primary-background-color);
     color: var(--primary-text-color);
     font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif);

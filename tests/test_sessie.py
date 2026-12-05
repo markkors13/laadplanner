@@ -289,3 +289,12 @@ def test_per_maand() -> None:
     assert maanden[2][1].aantal == 2
     assert maanden[2][1].kwh_zon == 3
     assert maanden[2][1].kwh_net == 3
+
+
+def test_splits_vermogen_zon_nooit_meer_dan_pv():
+    # Laden net gestart: P1 meldt nog het oude verbruik, de panelen leveren niets.
+    assert splits_vermogen(9000, 200, pv_w=0) == (0.0, 9000.0)
+    # Overdag begrensd op de opwek.
+    assert splits_vermogen(9000, 200, pv_w=1500) == (1500.0, 7500.0)
+    # Genoeg opwek: ongewijzigd.
+    assert splits_vermogen(2000, -500, pv_w=2500) == (2000.0, 0.0)
