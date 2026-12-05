@@ -114,9 +114,29 @@ def _utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC)
 
 
-def _klok(moment: datetime, referentie: datetime) -> str:
-    """HH:MM in de tijdzone van `referentie` (de lokale vertrektijd)."""
-    return moment.astimezone(referentie.tzinfo).strftime("%H:%M")
+_DAGEN = ("ma", "di", "wo", "do", "vr", "za", "zo")
+_MAANDEN = ("jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec")
+
+
+def _klok(moment: datetime, referentie: datetime, nu: datetime) -> str:
+    """Tijdstip in de tijdzone van `referentie` (de lokale vertrektijd).
+
+    Vandaag alleen HH:MM; "morgen"/"gisteren HH:MM"; binnen een week de dag
+    erbij ("ma 06:35"), daarna ook de datum ("ma 14 dec 06:35").
+    """
+    lokaal = moment.astimezone(referentie.tzinfo)
+    klok = lokaal.strftime("%H:%M")
+    dagen = (lokaal.date() - nu.astimezone(referentie.tzinfo).date()).days
+    if dagen == 0:
+        return klok
+    if dagen == 1:
+        return f"morgen {klok}"
+    if dagen == -1:
+        return f"gisteren {klok}"
+    dag = _DAGEN[lokaal.weekday()]
+    if 1 < dagen < 7:
+        return f"{dag} {klok}"
+    return f"{dag} {lokaal.day} {_MAANDEN[lokaal.month - 1]} {klok}"
 
 
 def _laatste_start(
@@ -273,7 +293,7 @@ def _kandidaat(
     nu = _utc(invoer.nu)
     if doelplan is not None:
         vertrek = doelplan.vertrek
-        doel = f"{vertrek.laadstand}% om {_klok(vertrek.tijd, vertrek.tijd)}"
+        doel = f"{vertrek.laadstand}% om {_klok(vertrek.tijd, vertrek.tijd, nu)}"
 
         if doelplan.laatste_start is not None and nu >= _utc(doelplan.laatste_start):
             if not doelplan.haalbaar:
@@ -285,7 +305,7 @@ def _kandidaat(
             return (
                 Strategie.DOEL,
                 f"Doel {doel}: netladen sinds "
-                f"{_klok(doelplan.laatste_start, vertrek.tijd)}",
+                f"{_klok(doelplan.laatste_start, vertrek.tijd, nu)}",
             )
 
         if config.voorverwarmen > timedelta(0):
@@ -293,7 +313,7 @@ def _kandidaat(
             if venster_start <= nu < _utc(vertrek.tijd):
                 return (
                     Strategie.VOORVERWARMEN,
-                    f"Voorverwarmen voor vertrek om {_klok(vertrek.tijd, vertrek.tijd)}",
+                    f"Voorverwarmen voor vertrek om {_klok(vertrek.tijd, vertrek.tijd, nu)}",
                 )
 
         if invoer.netblok_actief and doelplan.benodigde_energie_kwh > 0:
@@ -312,7 +332,7 @@ def _kandidaat(
             return (
                 Strategie.ZON,
                 "Laden op zonne-overschot; netladen vanaf "
-                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd)}{zon}",
+                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd, nu)}{zon}",
             )
         return Strategie.ZON, "Laden op zonne-overschot"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"

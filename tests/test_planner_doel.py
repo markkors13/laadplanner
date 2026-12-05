@@ -112,7 +112,7 @@ def test_onhaalbaar_doel() -> None:
 def test_zon_voor_laatste_start() -> None:
     beslissing = plan(invoer(datetime(2027, 1, 4, 22, 0, tzinfo=AMS)), None, CONFIG)
     assert beslissing.strategie is Strategie.ZON
-    assert "netladen vanaf 04:52" in beslissing.reden
+    assert "netladen vanaf morgen 04:52" in beslissing.reden
     assert beslissing.doelplan is not None
 
 
@@ -255,3 +255,19 @@ def test_verwacht_bij_vertrek_met_zon_boven_doel() -> None:
     assert vrij.haalbaar
     begrensd = bereken_doelplan(nu, vertrek, 50, False, CONFIG, zon, laadlimiet=90)
     assert begrensd.verwachte_laadstand == 90
+
+
+def test_reden_noemt_de_dag_van_netladen() -> None:
+    # Zaterdagmiddag, vertrek maandag 07:30: netladen pas maandagochtend.
+    vertrek = Vertrek(datetime(2027, 1, 4, 7, 30, tzinfo=AMS), 80, DoelBron.WERKDAGEN)
+    nu = datetime(2027, 1, 2, 15, 0, tzinfo=AMS)
+    beslissing = plan(invoer(nu, vertrek=vertrek), None, CONFIG)
+    assert beslissing.strategie is Strategie.ZON
+    assert "netladen vanaf ma 04:52" in beslissing.reden
+
+
+def test_reden_noemt_datum_na_een_week() -> None:
+    vertrek = Vertrek(datetime(2027, 1, 14, 7, 30, tzinfo=AMS), 80, DoelBron.EENMALIG)
+    nu = datetime(2027, 1, 4, 12, 0, tzinfo=AMS)
+    beslissing = plan(invoer(nu, vertrek=vertrek), None, CONFIG)
+    assert "netladen vanaf do 14 jan 04:52" in beslissing.reden
