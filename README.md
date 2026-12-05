@@ -110,7 +110,8 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
 De integratie zet een paneel "Laadplanner" in de zijbalk (ook voor
 niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
 
-- **Status**: geschatte laadstand met de laadlimiet van de auto, actieradius,
+- **Status**: laadstand met de laadlimiet van de auto ("gemeten" als die
+  gelijk is aan de laatste Polestar-meting, anders "geschat"), actieradius,
   strategie met reden, de knop "Nu maximaal laden", laadvermogen zon/net en
   de lopende sessie.
 - **Plan**: volgend vertrek, benodigde energie, netladen vanaf, en een grafiek

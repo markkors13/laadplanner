@@ -500,6 +500,9 @@ class LaadplannerPanel extends HTMLElement {
     const regeling = this._aan(E.regeling);
     const numax = this._aan(E.numax);
 
+    // Gelijk aan de laatste meting (los, of niets bijgeladen): dan is het geen schatting.
+    const isMeting =
+      soc !== null && socAttr.gemeten_op && getal(socAttr.gemeten) !== null && Math.abs(soc - getal(socAttr.gemeten)) < 0.05;
     const gemeten = socAttr.gemeten_op
       ? `Gemeten ${fmt(socAttr.gemeten)}% · ${this._dagTijd(socAttr.gemeten_op)}${socAttr.verouderd ? ' · <span class="chip waarschuwing">verouderd</span>' : ""}`
       : "Nog geen meting";
@@ -512,7 +515,7 @@ class LaadplannerPanel extends HTMLElement {
 
     return `${afwijking}
       <section class="kaart held">
-        ${this._meter(soc, limiet)}
+        ${this._meter(soc, limiet, isMeting)}
         <div class="held-info">
           <div class="label">Actieradius</div>
           <div class="groot">${bereik === null ? "–" : fmt(bereik)} <small>km</small></div>
@@ -577,7 +580,7 @@ class LaadplannerPanel extends HTMLElement {
     );
   }
 
-  _meter(soc, limiet) {
+  _meter(soc, limiet, isMeting) {
     const r = 52;
     const omtrek = 2 * Math.PI * r;
     const deel = soc === null ? 0 : Math.max(0, Math.min(100, soc)) / 100;
@@ -587,12 +590,12 @@ class LaadplannerPanel extends HTMLElement {
         ? ""
         : `<line x1="${60 + (r - 9) * Math.cos(limietHoek)}" y1="${60 + (r - 9) * Math.sin(limietHoek)}" x2="${60 + (r + 9) * Math.cos(limietHoek)}" y2="${60 + (r + 9) * Math.sin(limietHoek)}" class="meter-limiet"/>`;
     return `
-      <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="Geschatte laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}">
+      <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="${isMeting ? "Gemeten" : "Geschatte"} laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}">
         <circle cx="60" cy="60" r="${r}" class="meter-bak"/>
         <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
         ${streep}
         <text x="60" y="62" class="meter-getal">${soc === null ? "–" : fmt(soc)}<tspan class="meter-pct">%</tspan></text>
-        <text x="60" y="82" class="meter-label">geschat</text>
+        <text x="60" y="82" class="meter-label">${isMeting ? "gemeten" : "geschat"}</text>
       </svg>`;
   }
 
