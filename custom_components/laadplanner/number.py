@@ -1,4 +1,4 @@
-"""Doel-laadstanden en het voorverwarmvenster."""
+"""Doel-laadstanden, het boostdoel en het voorverwarmvenster."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ async def async_setup_entry(
             DoelLaadstand(coordinator, DoelBron.WERKDAGEN),
             DoelLaadstand(coordinator, DoelBron.WEEKEND),
             Voorverwarmen(coordinator),
+            BoostLaadstand(coordinator),
         ]
     )
 
@@ -74,3 +75,27 @@ class Voorverwarmen(LaadplannerEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_zet_voorverwarmen(round(value))
+
+
+class BoostLaadstand(LaadplannerEntity, NumberEntity):
+    """Laadstand in % waarop de boost stopt."""
+
+    _domein = "number"
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:rocket-launch"
+    _attr_native_min_value = 10
+    _attr_native_max_value = 100
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: LaadplannerCoordinator) -> None:
+        super().__init__(coordinator, "boost_laadstand")
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.boost_laadstand
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_zet_boost_laadstand(round(value))

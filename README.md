@@ -14,13 +14,15 @@ Peblar aangestuurd.
 | --- | --- | --- | --- |
 | – | Onbekend | Laadpaal niet bereikbaar | niets schrijven; melding na 5 min |
 | 1 | Nu maximaal | Schakelaar aan; gaat uit bij loskoppelen | `default`, max. stroom |
-| 2 | Doel | Doel anders niet op tijd haalbaar | `default`, max. stroom |
-| 3 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min) | `default`, max. stroom |
-| 4 | Netblok | Netblok-schedule aan én het doel heeft nog energie nodig | `default`, max. stroom |
-| 5 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
+| 2 | Boost | Schakelaar aan; gaat uit zodra de laadstand het boostdoel haalt (begrensd op de laadlimiet van de auto) of bij loskoppelen | `default`, max. stroom |
+| 3 | Doel | Doel anders niet op tijd haalbaar | `default`, max. stroom |
+| 4 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min) | `default`, max. stroom |
+| 5 | Netblok | Netblok-schedule aan én het doel heeft nog energie nodig | `default`, max. stroom |
+| 6 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
 
-Een gekozen strategie blijft minimaal 5 min staan (hysterese); Nu maximaal en
-Onbekend wisselen direct.
+Een gekozen strategie blijft minimaal 5 min staan (hysterese); Nu maximaal,
+Boost en Onbekend wisselen direct. Nu maximaal en Boost sluiten elkaar uit:
+de ene aanzetten zet de andere uit.
 
 ### Doelen en planning
 
@@ -112,7 +114,7 @@ niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
 
 - **Status**: laadstand met de laadlimiet van de auto ("gemeten" als die
   gelijk is aan de laatste Polestar-meting, anders "geschat"), actieradius,
-  strategie met reden, de knop "Nu maximaal laden", laadvermogen zon/net en
+  strategie met reden, de knoppen "Maximaal laden" en "Boost tot …%", laadvermogen zon/net en
   de lopende sessie.
 - **Plan**: volgend vertrek, benodigde energie, netladen vanaf, en een grafiek
   met de verwachte zon, de netlaadblokken en het verwachte verloop van de
@@ -138,6 +140,8 @@ ongeacht de taal van Home Assistant.
 | --- | --- |
 | `switch.laadplanner_laadregeling_actief` | Hoofdschakelaar, standaard uit |
 | `switch.laadplanner_nu_maximaal` | Override tot loskoppelen |
+| `switch.laadplanner_boost` | Vol vermogen tot het boostdoel, daarna terug naar het plan |
+| `number.laadplanner_boost_laadstand` | Boostdoel in % (standaard 80) |
 | `sensor.laadplanner_strategie` | Strategie, met `reden` en `sinds` |
 | `switch.laadplanner_doel_werkdagen_actief`, `…_weekend_actief` | Doel aan/uit |
 | `time.laadplanner_doel_werkdagen_vertrek`, `…_weekend_vertrek` | Vertrektijd |

@@ -95,6 +95,9 @@
       },
       "voorverwarmen": {
         "name": "Precondition before departure"
+      },
+      "boost_laadstand": {
+        "name": "Boost target charge level"
       }
     },
     "sensor": {
@@ -102,6 +105,7 @@
         "name": "Strategy",
         "state": {
           "nu_maximaal": "Charge now at maximum",
+          "boost": "Boost",
           "doel": "Target",
           "voorverwarmen": "Preconditioning",
           "netblok": "Grid block",
@@ -176,6 +180,9 @@
       },
       "nu_maximaal": {
         "name": "Charge now at maximum"
+      },
+      "boost": {
+        "name": "Boost"
       },
       "doel_werkdagen_actief": {
         "name": "Weekday target active"

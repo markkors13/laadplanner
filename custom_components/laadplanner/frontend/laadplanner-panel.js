@@ -10,6 +10,8 @@ const E = {
   strategie: "sensor.laadplanner_strategie",
   regeling: "switch.laadplanner_laadregeling_actief",
   numax: "switch.laadplanner_nu_maximaal",
+  boost: "switch.laadplanner_boost",
+  boostDoel: "number.laadplanner_boost_laadstand",
   soc: "sensor.laadplanner_geschatte_laadstand",
   vertrek: "sensor.laadplanner_volgend_vertrek",
   energie: "sensor.laadplanner_benodigde_energie",
@@ -31,6 +33,7 @@ const BRONNEN = [
 
 const STRATEGIEEN = {
   nu_maximaal: ["Nu maximaal", "var(--lp-net)"],
+  boost: ["Boost", "var(--lp-net)"],
   doel: ["Doel", "var(--lp-net)"],
   voorverwarmen: ["Voorverwarmen", "var(--lp-net)"],
   netblok: ["Netblok", "var(--lp-net)"],
@@ -499,6 +502,8 @@ class LaadplannerPanel extends HTMLElement {
     const sessie = lopend?.attributes || {};
     const regeling = this._aan(E.regeling);
     const numax = this._aan(E.numax);
+    const boost = this._aan(E.boost);
+    const boostDoel = getal(this._waarde(E.boostDoel)) ?? 80;
 
     // Gelijk aan de laatste meting (los, of niets bijgeladen): dan is het geen schatting.
     const isMeting =
@@ -533,10 +538,16 @@ class LaadplannerPanel extends HTMLElement {
         <p class="reden">${esc(strat?.attributes?.reden || "")}</p>
       </section>
 
-      <button class="knop-groot ${numax ? "aan" : ""}" data-actie="schakel" data-waarde="${E.numax}" ${this._bezig.has(E.numax) ? "disabled" : ""}>
-        <span class="knop-titel">${numax ? "Nu maximaal laden staat aan" : "Nu maximaal laden"}</span>
-        <span class="knop-sub">${numax ? "Tik om te stoppen; schakelt automatisch uit bij loskoppelen" : "Vol vermogen van het net totdat het voertuig losgekoppeld wordt"}</span>
-      </button>
+      <div class="knop-duo">
+        <button class="knop-groot ${numax ? "aan" : ""}" data-actie="schakel" data-waarde="${E.numax}" aria-pressed="${numax}" ${this._bezig.has(E.numax) ? "disabled" : ""}>
+          <span class="knop-titel">${numax ? "Maximaal laden staat aan" : "Maximaal laden"}</span>
+          <span class="knop-sub">${numax ? "Tik om te stoppen; schakelt automatisch uit bij loskoppelen" : "Vol vermogen van het net totdat het voertuig losgekoppeld wordt"}</span>
+        </button>
+        <button class="knop-groot ${boost ? "aan" : ""}" data-actie="schakel" data-waarde="${E.boost}" aria-pressed="${boost}" ${this._bezig.has(E.boost) ? "disabled" : ""}>
+          <span class="knop-titel">${boost ? `Boost tot ${fmt(boostDoel)}% staat aan` : `Boost tot ${fmt(boostDoel)}%`}</span>
+          <span class="knop-sub">${boost ? "Tik om te stoppen; daarna weer laden volgens plan" : `Vol vermogen tot ${fmt(boostDoel)}%, daarna weer laden op zon`}</span>
+        </button>
+      </div>
 
       <section class="raster">
         ${this._tegel("Kabel", kabel ? "Aangesloten" : "Los", paal ? this._paalStatus(paal) : "")}
@@ -930,6 +941,7 @@ class LaadplannerPanel extends HTMLElement {
       </section>`;
     }).join("");
     const voorverwarmen = getal(this._waarde(E.voorverwarmen)) ?? 30;
+    const boostDoel = getal(this._waarde(E.boostDoel)) ?? 80;
     const i = d?.instellingen || {};
     const t = d?.tarief;
     return `
@@ -949,6 +961,12 @@ class LaadplannerPanel extends HTMLElement {
           <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"> min</span>
         </label>
         <p class="sub">0 = uit. In dit venster laadt de auto van het net, zodat voorverwarmen niet uit de accu gaat.</p>
+      </section>
+      <section class="kaart">
+        <label>Boost tot laadstand <output id="stand-boost">${fmt(boostDoel)}%</output>
+          <input type="range" min="10" max="100" step="5" value="${boostDoel}" data-entiteit="${E.boostDoel}" data-toon="stand-boost">
+        </label>
+        <p class="sub">De boostknop laadt met vol vermogen tot deze laadstand en schakelt daarna automatisch terug naar het plan.</p>
       </section>
 
       <h2 class="tussenkop">Auto en tarief</h2>
@@ -1078,6 +1096,8 @@ const CSS = `
   }
   .knop-groot.aan { background: var(--lp-net); color: #fff; }
   .knop-groot.aan .knop-sub { color: rgba(255,255,255,.85); }
+  .knop-duo { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  @media (min-width: 600px) { .knop-duo { grid-template-columns: 1fr 1fr; } }
   .knop-titel { font-size: 18px; font-weight: 500; }
   .knop-sub { font-size: 13px; color: var(--secondary-text-color); }
   .knop, .knop-groot, .schakelaar, .icoon, .segment button, .link { -webkit-tap-highlight-color: transparent; }

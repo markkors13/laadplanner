@@ -1,4 +1,4 @@
-"""Schakelaars: hoofdschakelaar, Nu maximaal laden en de doelen aan/uit."""
+"""Schakelaars: hoofdschakelaar, Nu maximaal laden, boost en de doelen aan/uit."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ async def async_setup_entry(
         [
             RegelingActiefSwitch(coordinator),
             NuMaximaalSwitch(coordinator),
+            BoostSwitch(coordinator),
             DoelActiefSwitch(coordinator, DoelBron.WERKDAGEN),
             DoelActiefSwitch(coordinator, DoelBron.WEEKEND),
         ]
@@ -83,6 +84,33 @@ class NuMaximaalSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_zet_nu_maximaal(False)
+
+
+class BoostSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
+    """Vol vermogen tot het boostdoel; gaat daarna (of bij loskoppelen) uit."""
+
+    _domein = "switch"
+
+    _attr_icon = "mdi:rocket-launch"
+
+    def __init__(self, coordinator: LaadplannerCoordinator) -> None:
+        super().__init__(coordinator, "boost")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        laatste = await self.async_get_last_state()
+        if laatste is not None and laatste.state == STATE_ON:
+            await self.coordinator.async_zet_boost(True)
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.boost
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_boost(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_boost(False)
 
 
 class DoelActiefSwitch(LaadplannerEntity, SwitchEntity):

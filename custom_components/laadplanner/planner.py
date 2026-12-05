@@ -5,10 +5,11 @@ unit-testbaar is. De eerste regel die geldt wint:
 
 1. Onbekend      laadpaal niet bereikbaar (niets aansturen)
 2. Nu maximaal   schakelaar aan
-3. Doel          doel anders niet op tijd haalbaar
-4. Voorverwarmen binnen het venster vóór vertrek
-5. Netblok       binnen een netblok, en alleen als het doel energie nodig heeft
-6. Zon           alle andere gevallen
+3. Boost         schakelaar aan, tot het boostdoel gehaald is
+4. Doel          doel anders niet op tijd haalbaar
+5. Voorverwarmen binnen het venster vóór vertrek
+6. Netblok       binnen een netblok, en alleen als het doel energie nodig heeft
+7. Zon           alle andere gevallen
 
 Alle tijdrekening gebeurt in UTC; vertrektijden komen als lokale,
 timezone-aware tijden binnen.
@@ -29,6 +30,7 @@ class Strategie(StrEnum):
     """Laadstrategie. De waarde is de state van de strategie-sensor."""
 
     NU_MAXIMAAL = "nu_maximaal"
+    BOOST = "boost"
     DOEL = "doel"
     VOORVERWARMEN = "voorverwarmen"
     NETBLOK = "netblok"
@@ -38,7 +40,9 @@ class Strategie(StrEnum):
 
 # Strategieën die de gebruiker zelf aan- of uitzet. Een wissel van of naar
 # zo'n strategie gaat direct, zonder hysterese.
-HANDMATIGE_STRATEGIEEN: frozenset[Strategie] = frozenset({Strategie.NU_MAXIMAAL})
+HANDMATIGE_STRATEGIEEN: frozenset[Strategie] = frozenset(
+    {Strategie.NU_MAXIMAAL, Strategie.BOOST}
+)
 
 # Laadstanden die minder dan dit onder het doel liggen gelden als gehaald.
 LAADSTAND_TOLERANTIE = 0.5
@@ -60,6 +64,8 @@ class PlannerInput:
     zon_perioden: tuple[Periode, ...] = ()
     # Laadlimiet die in de auto is ingesteld; daarboven laadt de auto niet.
     laadlimiet: float | None = None
+    # Boost: vol vermogen tot deze laadstand (%); None = boost uit.
+    boost_tot: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +234,22 @@ def bereken_doelplan(
     )
 
 
+def boost_plafond(boost_tot: float, laadlimiet: float | None) -> float:
+    """Boostdoel, begrensd op de laadlimiet van de auto."""
+    if laadlimiet is None:
+        return boost_tot
+    return min(boost_tot, max(laadlimiet, 0.0))
+
+
+def boost_gehaald(
+    laadstand: float | None, boost_tot: float, laadlimiet: float | None
+) -> bool:
+    """Is de boost klaar? Een onbekende laadstand telt als niet gehaald."""
+    if laadstand is None:
+        return False
+    return laadstand >= boost_plafond(boost_tot, laadlimiet) - LAADSTAND_TOLERANTIE
+
+
 def _kandidaat(
     invoer: PlannerInput, doelplan: Doelplan | None, config: PlannerConfig
 ) -> tuple[Strategie, str]:
@@ -239,6 +261,14 @@ def _kandidaat(
         if invoer.auto_aangesloten:
             return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan"
         return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan; wacht op de auto"
+
+    if invoer.boost_tot is not None:
+        plafond = boost_plafond(invoer.boost_tot, invoer.laadlimiet)
+        if not invoer.auto_aangesloten:
+            return Strategie.BOOST, f"Boost tot {plafond:.0f}%; wacht op de auto"
+        if invoer.laadstand is None:
+            return Strategie.BOOST, f"Boost tot {plafond:.0f}%; laadstand onbekend"
+        return Strategie.BOOST, f"Boost tot {plafond:.0f}%: nu {invoer.laadstand:.0f}%"
 
     nu = _utc(invoer.nu)
     if doelplan is not None:

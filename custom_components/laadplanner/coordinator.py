@@ -94,6 +94,7 @@ from .const import (
     STANDAARD_SOLCAST_ENTITEITEN,
     STANDAARD_SOLCAST_SCHATTING,
     MIN_STROOM,
+    STANDAARD_BOOST_LAADSTAND,
     STANDAARD_VOORVERWARMEN_MIN,
     STANDAARD_WEEKEND_TIJD,
     STANDAARD_WERKDAGEN_TIJD,
@@ -109,7 +110,14 @@ from .doelen import (
     verwijder_verlopen,
     volgend_vertrek,
 )
-from .planner import Beslissing, PlannerConfig, PlannerInput, Strategie, plan
+from .planner import (
+    Beslissing,
+    PlannerConfig,
+    PlannerInput,
+    Strategie,
+    boost_gehaald,
+    plan,
+)
 from .schatting import (
     Anker,
     TellerMeting,
@@ -213,6 +221,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
         self.regeling_actief = False
         self.nu_maximaal = False
+        self.boost = False
         self._vorige: Beslissing | None = None
         self._vorige_status: str | None = None
         self._onbereikbaar_sinds: datetime | None = None
@@ -229,6 +238,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
         self.doelen: dict[DoelBron, TerugkerendDoel] = dict(STANDAARD_DOELEN)
         self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
+        self.boost_laadstand: int = STANDAARD_BOOST_LAADSTAND
         self.eenmalig: list[EenmaligDoel] = []
         self.anker: Anker | None = None
         self.sessies: list[Sessierecord] = []
@@ -255,6 +265,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.voorverwarmen_min = int(
             data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
         )
+        self.boost_laadstand = int(
+            data.get("boost_laadstand", STANDAARD_BOOST_LAADSTAND)
+        )
         self.eenmalig = [
             doel
             for item in data.get("eenmalig", [])
@@ -280,6 +293,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         return {
             "doelen": {bron: doel.naar_dict() for bron, doel in self.doelen.items()},
             "voorverwarmen_min": self.voorverwarmen_min,
+            "boost_laadstand": self.boost_laadstand,
             "eenmalig": [doel.naar_dict() for doel in self.eenmalig],
             "anker": None if self.anker is None else self.anker.naar_dict(),
             "sessies": [record.naar_dict() for record in self.sessies],
@@ -482,8 +496,22 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         await self.async_refresh()
 
     async def async_zet_nu_maximaal(self, aan: bool) -> None:
-        """Override Nu maximaal laden."""
+        """Override Nu maximaal laden. Sluit de boost uit."""
         self.nu_maximaal = aan
+        if aan:
+            self.boost = False
+        await self.async_refresh()
+
+    async def async_zet_boost(self, aan: bool) -> None:
+        """Boost: vol vermogen tot het boostdoel. Sluit Nu maximaal uit."""
+        self.boost = aan
+        if aan:
+            self.nu_maximaal = False
+        await self.async_refresh()
+
+    async def async_zet_boost_laadstand(self, laadstand: int) -> None:
+        self.boost_laadstand = int(laadstand)
+        self._bewaar()
         await self.async_refresh()
 
     async def async_zet_doel(
@@ -821,6 +849,13 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         ):
             _LOGGER.info("Auto losgekoppeld: Nu maximaal laden gaat uit")
             self.nu_maximaal = False
+        if (
+            status == PEBLAR_STATUS_GEEN_AUTO
+            and self._vorige_status not in (None, PEBLAR_STATUS_GEEN_AUTO)
+            and self.boost
+        ):
+            _LOGGER.info("Auto losgekoppeld: boost gaat uit")
+            self.boost = False
         if status is not None:
             self._vorige_status = status
         aangesloten = status is not None and status != PEBLAR_STATUS_GEEN_AUTO
@@ -832,6 +867,18 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self._bewaar()
 
         geschat, gemeten, gemeten_op, verouderd = self._bijwerken_schatting(nu, aangesloten)
+        laadlimiet = self.getal(CONF_AUTO_LAADLIMIET)
+        if (
+            self.boost
+            and aangesloten
+            and boost_gehaald(geschat, self.boost_laadstand, laadlimiet)
+        ):
+            _LOGGER.info(
+                "Boost klaar: laadstand %.0f%% (doel %d%%); terug naar het plan",
+                geschat,
+                self.boost_laadstand,
+            )
+            self.boost = False
         self._bijwerken_sessie(nu, status, aangesloten, geschat, gemeten, gemeten_op)
         lopend = (
             None
@@ -864,12 +911,13 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 laadpaal_beschikbaar=beschikbaar,
                 auto_aangesloten=aangesloten,
                 nu_maximaal=self.nu_maximaal,
+                boost_tot=float(self.boost_laadstand) if self.boost else None,
                 laadstand=geschat,
                 laadstand_verouderd=verouderd,
                 vertrek=vertrek,
                 netblok_actief=self._netblok_actief(),
                 zon_perioden=zon_perioden,
-                laadlimiet=self.getal(CONF_AUTO_LAADLIMIET),
+                laadlimiet=laadlimiet,
             ),
             self._vorige,
             self.planner_config(),
