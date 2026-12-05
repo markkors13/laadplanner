@@ -604,8 +604,10 @@ class LaadplannerPanel extends HTMLElement {
       const hoek = fractie(pct) * 2 * Math.PI - Math.PI / 2;
       return `<line x1="${60 + (r - 9) * Math.cos(hoek)}" y1="${60 + (r - 9) * Math.sin(hoek)}" x2="${60 + (r + 9) * Math.cos(hoek)}" y2="${60 + (r + 9) * Math.sin(hoek)}" class="${klasse}"/>`;
     };
-    // Oranje boog: wat nog geladen moet worden tot het doel.
-    const doelDeel = doel === null ? 0 : fractie(doel);
+    // De ring loopt tot de laadlimiet van de auto; verder laadt de auto niet.
+    const limietDeel = limiet === null ? 1 : fractie(limiet);
+    // Oranje boog: wat nog geladen moet worden tot het doel (hooguit tot de limiet).
+    const doelDeel = doel === null ? 0 : Math.min(fractie(doel), limietDeel);
     const boog =
       doelDeel > deel
         ? `<circle cx="60" cy="60" r="${r}" class="meter-doel" stroke-dasharray="0 ${deel * omtrek} ${(doelDeel - deel) * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>`
@@ -613,7 +615,7 @@ class LaadplannerPanel extends HTMLElement {
     const label = `${isMeting ? "Gemeten" : "Geschatte"} laadstand ${soc === null ? "onbekend" : fmt(soc) + " procent"}${doel === null ? "" : `, doel ${fmt(doel)} procent`}${limiet === null ? "" : `, laadlimiet ${fmt(limiet)} procent`}`;
     return `
       <svg class="meter" viewBox="0 0 120 120" role="img" aria-label="${label}">
-        <circle cx="60" cy="60" r="${r}" class="meter-bak"/>
+        <circle cx="60" cy="60" r="${r}" class="meter-bak" stroke-dasharray="${limietDeel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
         ${boog}
         <circle cx="60" cy="60" r="${r}" class="meter-vulling" stroke-dasharray="${deel * omtrek} ${omtrek}" transform="rotate(-90 60 60)"/>
         ${limiet === null ? "" : streep(limiet, "meter-limiet")}
@@ -1090,7 +1092,7 @@ const CSS = `
   .meter { width: 100%; height: auto; }
   .meter-bak { fill: none; stroke: var(--lp-rand); stroke-width: 10; }
   .meter-vulling { fill: none; stroke: var(--lp-groen); stroke-width: 10; stroke-linecap: round; transition: stroke-dasharray .6s; }
-  .meter-limiet { stroke: var(--primary-text-color); stroke-width: 2; opacity: .6; }
+  .meter-limiet { stroke: var(--primary-text-color, #212121); stroke-width: 3; stroke-linecap: round; opacity: .75; }
   .meter-doel { fill: none; stroke: var(--lp-doel); stroke-width: 10; opacity: .45; transition: stroke-dasharray .6s; }
   .meter-doelstreep { stroke: var(--lp-doel); stroke-width: 3; stroke-linecap: round; }
   .meter-getal { text-anchor: middle; font-size: 28px; font-weight: 500; fill: var(--primary-text-color); }
