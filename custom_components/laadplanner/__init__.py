@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import logging
 from pathlib import Path
@@ -145,6 +146,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def _async_registreer_paneel(hass: HomeAssistant) -> None:
     versie = (await async_get_integration(hass, DOMAIN)).version
+    # Hash van het bestand in de URL: na elke wijziging laden browser en
+    # Companion-app het nieuwe paneel, ook zonder ander versienummer.
+    inhoud = await hass.async_add_executor_job((FRONTEND_MAP / PANEEL_BESTAND).read_bytes)
+    versie = f"{versie}-{hashlib.sha256(inhoud).hexdigest()[:10]}"
     extra = {}
     # Het paneel zet zelf de statusbalk-ruimte in de kop. Nieuwere HA-versies
     # voegen die anders ook nog eens rond het paneel toe (dubbele ruimte).
