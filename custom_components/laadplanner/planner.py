@@ -331,10 +331,10 @@ def _kandidaat(
             )
             return (
                 Strategie.ZON,
-                "Laden op zonnestroom; netladen vanaf "
+                "Laden op zon; netladen vanaf "
                 f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd, nu)}{zon}",
             )
-        return Strategie.ZON, "Laden op zonnestroom"
+        return Strategie.ZON, "Laden op zon"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"
 
 
