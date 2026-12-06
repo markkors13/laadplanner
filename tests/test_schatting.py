@@ -117,6 +117,20 @@ def test_verouderd() -> None:
     assert is_verouderd(None, T0, zes_uur)
 
 
+def test_niet_verouderd_zolang_aangesloten_sinds_meting() -> None:
+    zes_uur = timedelta(hours=6)
+    later = T0 + timedelta(hours=20)
+    # Aangesloten vóór de meting en nog steeds: niet verouderd.
+    assert not is_verouderd(T0, later, zes_uur, T0 - timedelta(hours=2))
+    # Meting vlak voor het aansluiten (parkeren) telt mee.
+    assert not is_verouderd(T0, later, zes_uur, T0 + timedelta(minutes=10))
+    # Pas ruim na de meting aangesloten: er kan gereden zijn.
+    assert is_verouderd(T0, later, zes_uur, T0 + timedelta(hours=1))
+    # Niet aangesloten: gewone leeftijdsgrens.
+    assert is_verouderd(T0, later, zes_uur, None)
+    assert is_verouderd(None, later, zes_uur, T0)
+
+
 def test_anker_opslag_heen_en_terug() -> None:
     anker = Anker(52.0, T0, 102.75)
     assert Anker.van_dict(anker.naar_dict()) == anker

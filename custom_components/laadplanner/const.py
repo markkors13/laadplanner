@@ -106,7 +106,8 @@ STANDAARD_HUISVERBRUIK_W = 400
 STANDAARD_VOORVERWARMEN_MIN = 30
 STANDAARD_BOOST_LAADSTAND = 80
 
-# Polestar-data ouder dan dit krijgt een veiligheidstoeslag.
+# Polestar-data ouder dan dit krijgt een veiligheidstoeslag, tenzij de auto
+# sinds die meting aangesloten bleef.
 VEROUDERD_NA_UUR = 6
 # Zo lang blijven tellerstanden bewaard om het anker te bepalen.
 TELLER_BEWAARTIJD_UUR = 12

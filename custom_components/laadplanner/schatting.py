@@ -136,10 +136,27 @@ def schat_laadstand(
     return min(100.0, anker.laadstand + geladen * rendement / capaciteit_kwh * 100)
 
 
-def is_verouderd(meting_tijd: datetime | None, nu: datetime, max_leeftijd: timedelta) -> bool:
-    """Is de laatste echte meting ouder dan `max_leeftijd` (of onbekend)?"""
+# Een meting kort voor het aansluiten telt nog als "sinds aangesloten": de
+# auto meldt zich vaak bij het parkeren, net voor de stekker erin gaat.
+AANSLUIT_MARGE = timedelta(minutes=15)
+
+
+def is_verouderd(
+    meting_tijd: datetime | None,
+    nu: datetime,
+    max_leeftijd: timedelta,
+    aangesloten_sinds: datetime | None = None,
+) -> bool:
+    """Is de laatste echte meting ouder dan `max_leeftijd` (of onbekend)?
+
+    Zolang de auto sinds de meting aangesloten bleef (`aangesloten_sinds`,
+    None = nu niet aangesloten), kan er niet gereden zijn: de schatting met
+    de laadpaalteller is dan betrouwbaar en de meting niet verouderd.
+    """
     if meting_tijd is None:
         return True
+    if aangesloten_sinds is not None and _utc(meting_tijd) >= _utc(aangesloten_sinds) - AANSLUIT_MARGE:
+        return False
     return _utc(nu) - _utc(meting_tijd) > max_leeftijd
 
 

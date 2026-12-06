@@ -235,6 +235,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.rendement_metingen = 0
         self.rendement_laatste_meting: float | None = None
         self.leerbasis: Anker | None = None
+        # Sinds wanneer de auto onafgebroken aangesloten is (None = los).
+        self.aangesloten_sinds: datetime | None = None
         # Laatst gebruikte zonnevoorspelling (voor het paneel).
         self.zon_perioden: tuple[Periode, ...] = ()
 
@@ -279,6 +281,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.rendement_metingen = int(leren.get("metingen", 0))
         self.rendement_laatste_meting = leren.get("laatste_meting")
         self.leerbasis = Anker.van_dict(data.get("leerbasis"))
+        sinds = data.get("aangesloten_sinds")
+        self.aangesloten_sinds = dt_util.parse_datetime(sinds) if sinds else None
 
     @callback
     def _opslag_data(self) -> dict[str, Any]:
@@ -300,6 +304,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 "laatste_meting": self.rendement_laatste_meting,
             },
             "leerbasis": None if self.leerbasis is None else self.leerbasis.naar_dict(),
+            "aangesloten_sinds": None
+            if self.aangesloten_sinds is None
+            else self.aangesloten_sinds.isoformat(),
         }
 
     @callback
@@ -674,6 +681,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             None if self.anker is None else self.anker.tijd,
             nu,
             timedelta(hours=VEROUDERD_NA_UUR),
+            self.aangesloten_sinds if aangesloten else None,
         )
         return geschat, gemeten, gemeten_op, verouderd
 
@@ -851,6 +859,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         if status is not None:
             self._vorige_status = status
         aangesloten = status is not None and status != PEBLAR_STATUS_GEEN_AUTO
+        # Alleen bij een bekende status: een laadpaal die even onbereikbaar
+        # is, betekent niet dat de auto is losgekoppeld.
+        if status is not None and aangesloten != (self.aangesloten_sinds is not None):
+            self.aangesloten_sinds = nu if aangesloten else None
+            self._bewaar()
 
         # Verlopen eenmalige doelen opruimen.
         actueel = verwijder_verlopen(nu, self.eenmalig)
