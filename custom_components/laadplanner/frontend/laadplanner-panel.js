@@ -1284,6 +1284,13 @@ const CSS = `
   }
   /* Mobiele browsers geven datum/tijd een eigen minimale breedte; die negeren. */
   input[type="time"], input[type="datetime-local"] { -webkit-appearance: none; appearance: none; text-align: left; }
+  /* iOS Safari zet de waarde zonder vaste hoogte bovenaan en gecentreerd:
+     vaste hoogte + regelhoogte centreert verticaal, de pseudo-elementen lijnen links uit. */
+  input[type="time"], input[type="datetime-local"] { height: 44px; line-height: 42px; }
+  input[type="time"]::-webkit-date-and-time-value,
+  input[type="datetime-local"]::-webkit-date-and-time-value { text-align: left; margin: 0; line-height: 42px; }
+  input[type="time"]::-webkit-datetime-edit,
+  input[type="datetime-local"]::-webkit-datetime-edit { padding: 0; line-height: 42px; }
   .invoer-eenheid { display: flex; align-items: center; gap: 8px; color: var(--secondary-text-color); }
   .invoer-eenheid input { width: 90px; }
   input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--lp-groen); }
