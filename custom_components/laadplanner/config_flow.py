@@ -32,7 +32,6 @@ from .const import (
     CONF_MARGE_MIN,
     CONF_MAX_STROOM,
     CONF_MAX_VERMOGEN_KW,
-    CONF_MELDING_DIENST,
     CONF_NET_VERMOGEN,
     CONF_NETBLOK,
     CONF_PEBLAR_ENERGIE_TOTAAL,
@@ -178,40 +177,6 @@ OPTIES_SCHEMA = vol.Schema(
 )
 
 
-def meldingsdiensten(hass: HomeAssistant) -> list[str]:
-    """notify-diensten die naar een apparaat gaan (geen verzameldiensten)."""
-    algemeen = {"notify", "send_message", "persistent_notification"}
-    return sorted(
-        f"notify.{naam}"
-        for naam in hass.services.async_services_for_domain("notify")
-        if naam not in algemeen
-    )
-
-
-def standaard_meldingsdienst(hass: HomeAssistant) -> str | None:
-    """De telefoon als er precies één Companion-app is (zonder _remote)."""
-    telefoons = [
-        dienst
-        for dienst in meldingsdiensten(hass)
-        if dienst.startswith("notify.mobile_app_") and not dienst.endswith("_remote")
-    ]
-    return telefoons[0] if len(telefoons) == 1 else None
-
-
-def _opties_schema(hass: HomeAssistant) -> vol.Schema:
-    return OPTIES_SCHEMA.extend(
-        {
-            vol.Optional(CONF_MELDING_DIENST): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=meldingsdiensten(hass),
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    custom_value=True,
-                )
-            ),
-        }
-    )
-
-
 class LaadplannerConfigFlow(ConfigFlow, domain=DOMAIN):
     """Kies de entiteiten van laadpaal, netmeter, omvormer en auto."""
 
@@ -326,8 +291,6 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
                 for sleutel, waarde in self.config_entry.options.items()
                 if sleutel == CONF_TARIEVEN or sleutel in ZON_SLEUTELS
             }
-            # Leeg laten = bewust geen pushmeldingen.
-            opties[CONF_MELDING_DIENST] = user_input.pop(CONF_MELDING_DIENST, "")
             for sleutel, waarde in user_input.items():
                 if sleutel == CONF_NETBLOK:
                     opties[sleutel] = waarde
@@ -343,12 +306,9 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
             and _bestaat(self.hass, STANDAARD_NETBLOK)
         ):
             huidig[CONF_NETBLOK] = STANDAARD_NETBLOK
-        if CONF_MELDING_DIENST not in huidig:
-            if dienst := standaard_meldingsdienst(self.hass):
-                huidig[CONF_MELDING_DIENST] = dienst
         return self.async_show_form(
             step_id="instellingen",
-            data_schema=self.add_suggested_values_to_schema(_opties_schema(self.hass), huidig),
+            data_schema=self.add_suggested_values_to_schema(OPTIES_SCHEMA, huidig),
         )
 
     async def async_step_zon(

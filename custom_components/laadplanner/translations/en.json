@@ -54,8 +54,7 @@
           "netblok": "Grid blocks (schedule helper)",
           "max_stroom": "Maximum charging current per phase",
           "hysterese_min": "Minimum duration of a strategy",
-          "interval_s": "Update interval",
-          "melding_dienst": "Push notifications to"
+          "interval_s": "Update interval"
         }
       },
       "tarief": {

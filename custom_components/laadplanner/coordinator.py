@@ -71,7 +71,10 @@ from .const import (
     EXPORT_BESTAND,
     CONF_MELDING_DIENST,
     MELDING_AFWIJKING,
+    MELDING_BOOST,
     MELDING_MODBUS,
+    MELDING_SOORT,
+    MELDING_SOORTEN,
     PANEEL_URL,
     MELDING_ONBEREIKBAAR,
     MELDING_ONHAALBAAR,
@@ -98,7 +101,7 @@ from .const import (
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
 )
-from .config_flow import standaard_meldingsdienst
+from .meldingen import async_toestellen, ontvangers, opgeschoond, startinstellingen
 from .doelen import (
     EenmaligDoel,
     TerugkerendDoel,
@@ -239,6 +242,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.aangesloten_sinds: datetime | None = None
         # Laatst gebruikte zonnevoorspelling (voor het paneel).
         self.zon_perioden: tuple[Periode, ...] = ()
+        # Pushmeldingen per telefoon: {dienst: {"aan", "soorten"}}.
+        self.meldingen: dict[str, dict[str, Any]] = {}
 
     # -- opslag -------------------------------------------------------------
 
@@ -283,6 +288,19 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.leerbasis = Anker.van_dict(data.get("leerbasis"))
         sinds = data.get("aangesloten_sinds")
         self.aangesloten_sinds = dt_util.parse_datetime(sinds) if sinds else None
+        if "meldingen" in data:
+            self.meldingen = opgeschoond(data["meldingen"], MELDING_SOORTEN)
+        else:
+            # Eerste keer: de telefoon uit de oude optie krijgt alle meldingen.
+            oud = self.config_entry.options.get(CONF_MELDING_DIENST)
+            start = (
+                {}
+                if oud == ""
+                else startinstellingen(self.hass, oud, MELDING_SOORTEN)
+            )
+            if start is not None:
+                self.meldingen = start
+                self._bewaar()
 
     @callback
     def _opslag_data(self) -> dict[str, Any]:
@@ -307,6 +325,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             "aangesloten_sinds": None
             if self.aangesloten_sinds is None
             else self.aangesloten_sinds.isoformat(),
+            "meldingen": self.meldingen,
         }
 
     @callback
@@ -580,23 +599,31 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     # -- meldingen ----------------------------------------------------------
 
-    @property
-    def _meldingsdienst(self) -> str | None:
-        """notify-dienst voor push; None = alleen een melding in HA."""
-        if CONF_MELDING_DIENST in self.config_entry.options:
-            dienst = self.config_entry.options[CONF_MELDING_DIENST]
-        else:
-            dienst = standaard_meldingsdienst(self.hass)
-        if not dienst or "." not in dienst:
-            return None
-        return dienst
+    async def async_meldingen(self) -> dict[str, Any]:
+        """Telefoons en soorten meldingen, voor het paneel."""
+        return {
+            "toestellen": await async_toestellen(self.hass, self.meldingen, list(MELDING_SOORTEN)),
+            "soorten": [
+                {"id": soort, "naam": naam, "uitleg": uitleg}
+                for soort, (naam, uitleg) in MELDING_SOORTEN.items()
+            ],
+        }
 
-    def _meld(self, melding_id: str, tekst: str) -> None:
-        """Melding in HA en (als ingesteld) een pushmelding op de telefoon."""
-        persistent_notification.async_create(
-            self.hass, tekst, title="Laadplanner", notification_id=melding_id
-        )
+    async def async_bewaar_melding(self, dienst: str, aan: bool, soorten: list[str]) -> None:
+        self.meldingen = {
+            **self.meldingen,
+            dienst: {"aan": aan, "soorten": [s for s in MELDING_SOORTEN if s in soorten]},
+        }
+        await self.async_bewaar_nu()
+
+    def _meld(self, melding_id: str, tekst: str, *, in_ha: bool = True) -> None:
+        """Melding in HA en een pushmelding naar de telefoons die deze soort willen."""
+        if in_ha:
+            persistent_notification.async_create(
+                self.hass, tekst, title="Laadplanner", notification_id=melding_id
+            )
         self._push(
+            melding_id,
             {
                 "title": "Laadplanner",
                 "message": tekst,
@@ -608,28 +635,28 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                     "clickAction": f"/{PANEEL_URL}",
                     "push": {"interruption-level": "time-sensitive"},
                 },
-            }
+            },
         )
 
     def _meld_weg(self, melding_id: str) -> None:
         persistent_notification.async_dismiss(self.hass, melding_id)
-        self._push({"message": "clear_notification", "data": {"tag": melding_id}})
+        self._push(melding_id, {"message": "clear_notification", "data": {"tag": melding_id}})
 
-    def _push(self, data: dict[str, Any]) -> None:
-        dienst = self._meldingsdienst
-        if dienst is None:
+    def _push(self, melding_id: str, data: dict[str, Any]) -> None:
+        soort = MELDING_SOORT.get(melding_id)
+        if soort is None:
             return
+        for dienst in ontvangers(self.hass, self.meldingen, soort):
+            self.config_entry.async_create_background_task(
+                self.hass, self._async_verstuur(dienst, data), f"{DOMAIN}_push_{dienst}"
+            )
+
+    async def _async_verstuur(self, dienst: str, data: dict[str, Any]) -> None:
         domein, naam = dienst.split(".", 1)
-
-        async def _verstuur() -> None:
-            try:
-                await self.hass.services.async_call(domein, naam, data, blocking=True)
-            except (HomeAssistantError, vol.Invalid) as err:
-                _LOGGER.warning("Pushmelding via %s mislukt: %s", dienst, err)
-
-        self.config_entry.async_create_background_task(
-            self.hass, _verstuur(), f"{DOMAIN}_push"
-        )
+        try:
+            await self.hass.services.async_call(domein, naam, data, blocking=True)
+        except (HomeAssistantError, vol.Invalid) as err:
+            _LOGGER.warning("Pushmelding via %s mislukt: %s", dienst, err)
 
     def _bijwerken_bereikbaarheid(self, beschikbaar: bool, nu: datetime) -> None:
         if beschikbaar:
@@ -884,6 +911,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 self.boost_laadstand,
             )
             self.boost = False
+            self._meld(
+                MELDING_BOOST,
+                f"Boost klaar: de auto is geladen tot {geschat:.0f}%. "
+                "De Laadplanner volgt weer het plan.",
+                in_ha=False,
+            )
         self._bijwerken_sessie(nu, status, aangesloten, geschat, gemeten, gemeten_op)
         lopend = (
             None

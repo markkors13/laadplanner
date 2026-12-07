@@ -47,6 +47,8 @@ def async_registreer(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_eenmalig_verwijderen)
     websocket_api.async_register_command(hass, ws_terugkerend_bewaren)
     websocket_api.async_register_command(hass, ws_terugkerend_verwijderen)
+    websocket_api.async_register_command(hass, ws_meldingen)
+    websocket_api.async_register_command(hass, ws_melding_bewaren)
 
 
 def _niet_geladen(connection: websocket_api.ActiveConnection, msg_id: int) -> None:
@@ -290,3 +292,35 @@ async def ws_terugkerend_verwijderen(
         return
     verwijderd = await coordinator.async_verwijder_terugkerend(msg["doel_id"])
     connection.send_result(msg["id"], {"verwijderd": verwijderd})
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/meldingen"})
+@websocket_api.async_response
+async def ws_meldingen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Alle telefoons met de Companion-app en welke meldingen ze krijgen."""
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    connection.send_result(msg["id"], await coordinator.async_meldingen())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/melding_bewaren",
+        vol.Required("dienst"): vol.All(str, vol.Match(r"^notify\.mobile_app_\w+$")),
+        vol.Required("aan"): bool,
+        vol.Required("soorten"): [str],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_melding_bewaren(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    await coordinator.async_bewaar_melding(msg["dienst"], msg["aan"], msg["soorten"])
+    connection.send_result(msg["id"], await coordinator.async_meldingen())

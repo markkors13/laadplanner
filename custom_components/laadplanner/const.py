@@ -72,8 +72,8 @@ CONF_RENDEMENT_PCT = "rendement_pct"
 CONF_MARGE_MIN = "marge_min"
 CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
-# notify-dienst voor pushmeldingen, bijv. "notify.mobile_app_telefoon".
-# Ontbreekt de sleutel: de enige mobile_app-dienst; "" = geen push.
+# Oude optie: één notify-dienst voor pushmeldingen ("" = geen push). Nu stel
+# je pushmeldingen per telefoon in op het tabblad Instellingen.
 CONF_MELDING_DIENST = "melding_dienst"
 # Lijst van tarieven met ingangsdatum (zie sessie.Tarief).
 CONF_TARIEVEN = "tarieven"
@@ -130,6 +130,22 @@ MELDING_ONBEREIKBAAR = f"{DOMAIN}_peblar_onbereikbaar"
 MELDING_MODBUS = f"{DOMAIN}_modbus_actief"
 MELDING_ONHAALBAAR = f"{DOMAIN}_doel_onhaalbaar"
 MELDING_AFWIJKING = f"{DOMAIN}_instelling_afwijkend"
+MELDING_BOOST = f"{DOMAIN}_boost_klaar"
+
+# Soorten pushmeldingen: id -> (naam, uitleg).
+MELDING_SOORTEN = {
+    "boost": ("Boost klaar", "De auto heeft de boostlaadstand bereikt."),
+    "onhaalbaar": ("Doel niet haalbaar", "Het laaddoel wordt niet gehaald; de auto laadt op vol vermogen."),
+    "afwijking": ("Laadpaal volgt plan niet", "De Peblar wijkt af van het plan en terugzetten lukt niet."),
+    "onbereikbaar": ("Laadpaal onbereikbaar", "De Peblar is langer dan 5 minuten niet bereikbaar."),
+}
+# Bij welke soort elke melding hoort.
+MELDING_SOORT = {
+    MELDING_BOOST: "boost",
+    MELDING_ONHAALBAAR: "onhaalbaar",
+    MELDING_AFWIJKING: "afwijking",
+    MELDING_ONBEREIKBAAR: "onbereikbaar",
+}
 
 OPSLAG_SLEUTEL = DOMAIN
 OPSLAG_VERSIE = 1
