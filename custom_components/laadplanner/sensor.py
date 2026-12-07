@@ -291,7 +291,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(LaadplannerSensor(coordinator, beschrijving) for beschrijving in SENSOREN)
+    async_add_entities(
+        (LopendeSessieSensor if beschrijving.key == "lopende_sessie" else LaadplannerSensor)(coordinator, beschrijving)
+        for beschrijving in SENSOREN
+    )
 
 
 class LaadplannerSensor(LaadplannerEntity, SensorEntity):
@@ -320,3 +323,20 @@ class LaadplannerSensor(LaadplannerEntity, SensorEntity):
         if self.coordinator.data is None or self.entity_description.attributen is None:
             return None
         return self.entity_description.attributen(self.coordinator.data)
+
+
+class LopendeSessieSensor(LaadplannerSensor):
+    """Lopende sessie: de attributen veranderen bij elke update, dus niet opslaan.
+
+    Anders schrijft de recorder tijdens het laden telkens een nieuwe
+    attributenrij weg. Het paneel leest ze alleen live.
+    """
+
+    _unrecorded_attributes = frozenset(
+        {
+            "start", "einde", "kwh_zon", "kwh_net", "kosten_eur", "tarief_net", "tarief_zon",
+            "laadstand_begin", "laadstand_eind", "eind_verouderd", "ere_eur", "peblar_kwh",
+            "splitsing_onvolledig", "kwh_totaal", "pct_zon", "bijgeladen_pct", "besparing_eur",
+            "afwijking_pct", "controle_afwijking",
+        }
+    )
