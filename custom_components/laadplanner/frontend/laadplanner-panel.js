@@ -217,6 +217,12 @@ class LaadplannerPanel extends HTMLElement {
       root.querySelector(".menu").appendChild(this._menu);
     }
     root.addEventListener("click", (ev) => this._klik(ev));
+    root.addEventListener("pointermove", (ev) => this._tip(ev));
+    root.addEventListener("pointerdown", (ev) => this._tip(ev));
+    root.addEventListener("pointerout", (ev) => {
+      const vak = ev.target.closest?.(".tipvak");
+      if (vak && ev.relatedTarget?.closest?.(".tipvak") !== vak) this._tip(null);
+    });
     root.addEventListener("change", (ev) => this._wijziging(ev));
     root.addEventListener("input", (ev) => this._invoer(ev));
     this._scroll.addEventListener("scroll", () => (this._gescrold = Date.now()), { passive: true });
@@ -893,7 +899,85 @@ class LaadplannerPanel extends HTMLElement {
       delen.push(`<line x1="${xx}" x2="${xx}" y1="${H - m.b}" y2="${H - m.b + 4}" class="raster-lijn"/>`);
       delen.push(`<text x="${xx}" y="${H - 8}" class="as as-m">${tekst}</text>`);
     }
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Verwacht verloop van laadstand, zon en netladen">${delen.join("")}</svg>`;
+    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Verwacht verloop van laadstand, zon en netladen">${delen.join("")}</svg>`;
+    // Tooltip: verwachte laadstand, zon en netladen op het tijdstip onder de muis.
+    return this._tipVak("plan", W, svg, (xx) => {
+      if (xx < m.l || xx > W - m.r) return null;
+      const t = t0 + ((xx - m.l) / (W - m.l - m.r)) * (t1 - t0);
+      // Laadstand lineair tussen de punten van het verloop.
+      let i = punten.findIndex((p) => Date.parse(p.t) > t);
+      if (i === -1) i = punten.length;
+      const a = punten[Math.max(0, i - 1)];
+      const b = punten[Math.min(punten.length - 1, i)];
+      const ta = Date.parse(a.t);
+      const tb = Date.parse(b.t);
+      const soc = tb > ta ? a.soc + ((b.soc - a.soc) * (t - ta)) / (tb - ta) : a.soc;
+      const z = d.zon.find((q) => Date.parse(q.t) <= t && t < Date.parse(q.t) + 30 * 60_000);
+      const regels = [`<div class="waarde"><i style="background:var(--primary-text-color)"></i>laadstand<b>${fmt(soc)}%</b></div>`];
+      if (a.net > 0 && t < tb) regels.push(`<div class="waarde"><i style="background:var(--lp-net)"></i>netladen<b>${fmt(a.net, 1)} kW</b></div>`);
+      if (z && z.pv > 0) {
+        regels.push(`<div class="waarde"><i style="background:var(--lp-zon)"></i>zon voor de auto<b>${fmt(z.auto, 1)} kW</b></div>`);
+        regels.push(`<div class="waarde"><i style="background:var(--lp-zon);opacity:.35"></i>zon totaal<b>${fmt(z.pv, 1)} kW</b></div>`);
+      }
+      return {
+        html: `<div class="kopregel">${esc(this._tijd(t, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</div>${regels.join("")}`,
+        lijn: { x: xx, boven: m.t, onder: H - m.b },
+        punten: [{ y: ySoc(soc), kleur: "var(--primary-text-color)" }],
+        boven: m.t,
+      };
+    });
+  }
+
+  // Grafiek met tooltip: `vind(x)` geeft voor een x in svg-eenheden
+  // { html, boven, lijn?, punten?, vlak? } terug, of null voor geen tooltip.
+  _tipVak(sleutel, W, svg, vind) {
+    (this._tips ??= new Map()).set(sleutel, vind);
+    return `<div class="tipvak" data-tip="${sleutel}" data-w="${W}">${svg}</div>`;
+  }
+
+  _tip(ev) {
+    const vak = ev?.target?.closest?.(".tipvak");
+    for (const oud of this.shadowRoot.querySelectorAll(".tip, .tip-lijn, .tip-punt, .tip-vlak")) {
+      if (!vak || oud.parentNode !== vak) oud.remove();
+    }
+    if (!vak) return;
+    const vind = this._tips?.get(vak.dataset.tip);
+    const svg = vak.querySelector("svg");
+    if (!vind || !svg) return;
+    const rect = svg.getBoundingClientRect();
+    const schaal = rect.width / Number(vak.dataset.w);
+    const uit = vind((ev.clientX - rect.left) / schaal);
+    vak.querySelectorAll(".tip-lijn, .tip-punt, .tip-vlak").forEach((e) => e.remove());
+    if (!uit) {
+      vak.querySelector(".tip")?.remove();
+      return;
+    }
+    const maak = (klasse, css) => {
+      const el = document.createElement("div");
+      el.className = klasse;
+      el.style.cssText = css;
+      return el;
+    };
+    if (uit.vlak) {
+      vak.prepend(maak("tip-vlak", `left:${uit.vlak.x1 * schaal}px;width:${(uit.vlak.x2 - uit.vlak.x1) * schaal}px;top:${uit.vlak.boven * schaal}px;height:${(uit.vlak.onder - uit.vlak.boven) * schaal}px`));
+    }
+    if (uit.lijn) {
+      vak.appendChild(maak("tip-lijn", `left:${uit.lijn.x * schaal}px;top:${uit.lijn.boven * schaal}px;height:${(uit.lijn.onder - uit.lijn.boven) * schaal}px`));
+      for (const p of uit.punten || []) {
+        vak.appendChild(maak("tip-punt", `left:${uit.lijn.x * schaal}px;top:${p.y * schaal}px;background:${p.kleur}`));
+      }
+    }
+    let tip = vak.querySelector(".tip");
+    if (!tip) {
+      tip = maak("tip", "");
+      vak.appendChild(tip);
+    }
+    tip.innerHTML = uit.html;
+    // Naast de muis, binnen de breedte van de grafiek.
+    const px = ev.clientX - vak.getBoundingClientRect().left;
+    const breed = tip.offsetWidth;
+    tip.style.left = `${px + 14 + breed > vak.clientWidth ? Math.max(0, px - 14 - breed) : px + 14}px`;
+    tip.style.top = `${(uit.boven ?? 0) * schaal}px`;
   }
 
   _eenmaligKaart() {
@@ -1035,7 +1119,24 @@ class LaadplannerPanel extends HTMLElement {
         delen.push(`<text x="${xx + balk / 2}" y="${basis - hn - hz - 4}" class="as as-m">${fmt(totaal)}</text>`);
       }
     });
-    return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Geladen kWh per maand, zon en net">${delen.join("")}</svg>`;
+    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Geladen kWh per maand, zon en net">${delen.join("")}</svg>`;
+    return this._tipVak("maanden", W, svg, (x) => {
+      const i = Math.floor((x - m.l) / kolom);
+      const mnd = maanden[i];
+      if (!mnd) return null;
+      const [jaar, maand] = mnd.maand.split("-").map(Number);
+      const naam = new Date(Date.UTC(jaar, maand - 1, 15)).toLocaleString("nl-NL", { month: "long", year: "numeric", timeZone: "UTC" });
+      const totaal = mnd.kwh_zon + mnd.kwh_net;
+      return {
+        html: `<div class="kopregel">${esc(naam)}</div>
+          <div class="waarde"><i style="background:var(--lp-zon)"></i>zon<b>${fmt(mnd.kwh_zon, 1)} kWh</b></div>
+          <div class="waarde"><i style="background:var(--lp-net)"></i>net<b>${fmt(mnd.kwh_net, 1)} kWh</b></div>
+          <div class="waarde">totaal<b>${fmt(totaal, 1)} kWh</b></div>
+          ${totaal > 0 ? `<div class="bron">${fmt((mnd.kwh_zon / totaal) * 100)}% zon</div>` : ""}`,
+        vlak: { x1: m.l + i * kolom, x2: m.l + (i + 1) * kolom, boven: m.t, onder: H - m.b },
+        boven: m.t,
+      };
+    });
   }
 
   // -- meldingen --------------------------------------------------------------
@@ -1341,6 +1442,23 @@ const CSS = `
   .held-plan { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
   .held-plan .doel { text-align: right; }
   .grafiek { width: 100%; overflow: hidden; }
+  .grafiek:has(.tipvak) { overflow: visible; }
+  .tipvak { position: relative; overflow-x: clip; overflow-y: visible; touch-action: pan-y; }
+  .tipvak svg { position: relative; }
+  .tip {
+    position: absolute; z-index: 2; pointer-events: none; white-space: nowrap;
+    background: var(--lp-kaart); color: var(--primary-text-color);
+    border: 1px solid var(--lp-rand); border-radius: 8px; padding: 6px 10px;
+    font-size: 12px; line-height: 1.5; box-shadow: 0 2px 8px rgba(0,0,0,.25);
+  }
+  .tip .kopregel { font-weight: 500; font-size: 13px; }
+  .tip i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; flex: none; }
+  .tip .bron { color: var(--secondary-text-color); }
+  .tip .waarde { display: flex; align-items: center; }
+  .tip .waarde b { margin-left: auto; padding-left: 14px; font-weight: 500; }
+  .tip-lijn { position: absolute; width: 0; border-left: 1px dashed var(--secondary-text-color); pointer-events: none; }
+  .tip-punt { position: absolute; width: 8px; height: 8px; margin: -5px 0 0 -5px; border-radius: 50%; border: 1px solid var(--lp-kaart); pointer-events: none; }
+  .tip-vlak { position: absolute; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--secondary-text-color) 18%, transparent); }
   .grafiek svg { display: block; }
   .raster-lijn { stroke: var(--lp-rand); stroke-width: 1; }
   .as { font-size: 11px; fill: var(--secondary-text-color); }
