@@ -107,7 +107,8 @@ async def async_toestellen(
             if (user := await hass.auth.async_get_user(user_id)) is not None:
                 gebruiker = user.name
         if entry is not None:
-            naam = entry.title or entry.data.get("device_name")
+            # device_name volgt een hernoeming in de app, de titel niet.
+            naam = entry.data.get("device_name") or entry.title
         else:
             naam = dienst.removeprefix(VOORVOEGSEL).replace("_", " ")
         item = instellingen.get(dienst, {"aan": False, "soorten": list(soorten)})
