@@ -108,6 +108,12 @@ const vervang = (doel, html) => {
 // Achtergrond-updates wachten tot zo lang na de laatste scrollbeweging.
 const SCROLL_RUST_MS = 400;
 
+// Wat er al geladen is, voor de volgende keer dat het paneel opent: HA maakt
+// het paneel bij elk bezoek opnieuw aan. Zo staat alles er meteen en wordt
+// alleen ververst wat verouderd is.
+const GEHEUGEN = {};
+const BEWAARD = ["_data"];
+
 const euro = (waarde) => (getal(waarde) === null ? "–" : `€ ${fmt(waarde, 2)}`);
 
 // callWS weigert met een Error, met {code, message} of bij verbindingsverlies
@@ -198,6 +204,7 @@ class LaadplannerPanel extends HTMLElement {
   }
 
   _bouw() {
+    for (const veld of BEWAARD) if (GEHEUGEN[veld] !== undefined) this[veld] = GEHEUGEN[veld];
     const root = this.shadowRoot;
     root.innerHTML = `<style>${CSS}</style>
       <div class="kop">
@@ -234,7 +241,12 @@ class LaadplannerPanel extends HTMLElement {
     this._render();
   }
 
-  async _laad() {
+  _laad() {
+    this._laadt ??= this._laadNu().finally(() => (this._laadt = null));
+    return this._laadt;
+  }
+
+  async _laadNu() {
     if (!this._hass) return;
     if (this._hass.connected === false) {
       this._herladen = true;
@@ -538,7 +550,12 @@ class LaadplannerPanel extends HTMLElement {
 
   // -- render ---------------------------------------------------------------
 
+  _bewaar() {
+    for (const veld of BEWAARD) GEHEUGEN[veld] = this[veld];
+  }
+
   _render() {
+    this._bewaar();
     if (!this._main || !this._hass) return;
     const actief = this.shadowRoot.activeElement;
     if (actief && ["INPUT", "SELECT", "TEXTAREA"].includes(actief.tagName)) {
