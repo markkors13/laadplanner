@@ -46,6 +46,8 @@ class TerugkerendDoel:
     tijd: time
     laadstand: int
     actief: bool = True
+    # Laadpaal levert stroom in het venster vóór vertrek (klimaat uit het net).
+    voorverwarmen: bool = True
 
     @property
     def label(self) -> str:
@@ -58,6 +60,7 @@ class TerugkerendDoel:
             "tijd": self.tijd.strftime("%H:%M"),
             "laadstand": self.laadstand,
             "actief": self.actief,
+            "voorverwarmen": self.voorverwarmen,
         }
 
     @classmethod
@@ -72,6 +75,7 @@ class TerugkerendDoel:
                 tijd=time.fromisoformat(data["tijd"]),
                 laadstand=int(data["laadstand"]),
                 actief=bool(data.get("actief", True)),
+                voorverwarmen=bool(data.get("voorverwarmen", True)),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -111,12 +115,14 @@ class EenmaligDoel:
     vertrek: datetime
     laadstand: int
     afstand_km: float | None = None
+    voorverwarmen: bool = True
 
     def naar_dict(self) -> dict[str, Any]:
         return {
             "vertrek": self.vertrek.isoformat(),
             "laadstand": self.laadstand,
             "afstand_km": self.afstand_km,
+            "voorverwarmen": self.voorverwarmen,
         }
 
     @classmethod
@@ -130,6 +136,7 @@ class EenmaligDoel:
                 vertrek=vertrek,
                 laadstand=int(data["laadstand"]),
                 afstand_km=None if afstand is None else float(afstand),
+                voorverwarmen=bool(data.get("voorverwarmen", True)),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -146,6 +153,7 @@ class Vertrek:
     # Terugkerend doel: id en dagen ("ma–vr"), voor paneel en sensor.
     doel_id: str | None = None
     dagen: str | None = None
+    voorverwarmen: bool = True
 
 
 def _utc(moment: datetime) -> datetime:
@@ -182,6 +190,7 @@ def volgend_vertrek(
                         DoelBron.TERUGKEREND,
                         doel_id=doel.id,
                         dagen=doel.label,
+                        voorverwarmen=doel.voorverwarmen,
                     )
                 )
                 break
@@ -194,6 +203,7 @@ def volgend_vertrek(
                     doel.laadstand,
                     DoelBron.EENMALIG,
                     doel.afstand_km,
+                    voorverwarmen=doel.voorverwarmen,
                 )
             )
 

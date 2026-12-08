@@ -26,6 +26,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     ATTR_AFSTAND_KM,
+    ATTR_VOORVERWARMEN,
     ATTR_LAADSTAND,
     ATTR_VERTREK,
     DOMAIN,
@@ -75,6 +76,7 @@ EENMALIG_SCHEMA = vol.Schema(
         vol.Exclusive(ATTR_AFSTAND_KM, "doel"): vol.All(
             vol.Coerce(float), vol.Range(min=1, max=1000)
         ),
+        vol.Optional(ATTR_VOORVERWARMEN, default=True): cv.boolean,
     }
 )
 
@@ -114,7 +116,12 @@ async def _async_eenmalig_toevoegen(call: ServiceCall) -> None:
             translation_domain=DOMAIN, translation_key="doel_ontbreekt"
         )
     await coordinator.async_voeg_eenmalig_toe(
-        EenmaligDoel(vertrek=vertrek, laadstand=laadstand, afstand_km=afstand)
+        EenmaligDoel(
+            vertrek=vertrek,
+            laadstand=laadstand,
+            afstand_km=afstand,
+            voorverwarmen=call.data[ATTR_VOORVERWARMEN],
+        )
     )
 
 

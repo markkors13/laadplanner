@@ -6,10 +6,16 @@ unit-testbaar is. De eerste regel die geldt wint:
 1. Onbekend      laadpaal niet bereikbaar (niets aansturen)
 2. Nu maximaal   schakelaar aan
 3. Boost         schakelaar aan, tot het boostdoel gehaald is
-4. Doel          doel anders niet op tijd haalbaar
-5. Voorverwarmen binnen het venster vóór vertrek
-6. Netblok       binnen een netblok, en alleen als het doel energie nodig heeft
-7. Zon           alle andere gevallen
+4. Doel          doel anders niet op tijd haalbaar (in piekuren alleen als
+                 de tijd buiten de piek niet meer genoeg is)
+5. Voorverwarmen binnen het venster vóór vertrek, als het doel dat wil
+6. Netblok       binnen een netblok (niet in piekuren), en alleen als het
+                 doel energie nodig heeft
+7. Piek          in piekuren met de auto aangesloten: alleen zon
+8. Zon           alle andere gevallen
+
+Piekuren tellen niet mee als laadtijd: de laatste starttijd van het netladen
+schuift zo ver naar voren als nodig om om de piek heen te laden.
 
 Alle tijdrekening gebeurt in UTC; vertrektijden komen als lokale,
 timezone-aware tijden binnen.
@@ -22,6 +28,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from .doelen import Vertrek
+from .piek import Blok, piek_einde, start_voor, vrije_tijd
 from .verloop import bereken_verloop
 from .zonprognose import Periode, verwachte_zonne_energie
 
@@ -34,6 +41,7 @@ class Strategie(StrEnum):
     DOEL = "doel"
     VOORVERWARMEN = "voorverwarmen"
     NETBLOK = "netblok"
+    PIEK = "piek"
     ZON = "zon"
     ONBEKEND = "onbekend"
 
@@ -66,6 +74,8 @@ class PlannerInput:
     laadlimiet: float | None = None
     # Boost: vol vermogen tot deze laadstand (%); None = boost uit.
     boost_tot: float | None = None
+    # Piekblokken op het net (UTC, op volgorde, samengevoegd).
+    piek: tuple[Blok, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,17 +155,18 @@ def _laatste_start(
     energie: float,
     perioden: tuple[Periode, ...],
     config: PlannerConfig,
+    piek: tuple[Blok, ...] = (),
 ) -> tuple[datetime, float]:
     """Laatste start van netladen en de zon-kWh die daarvóór verwacht wordt.
 
     Zoekt het laatste moment s waarop zon(nu → s) + P × (vertrek − marge − s)
     nog de benodigde energie oplevert. Zon is begrensd op P, dus die functie
     daalt met s en binair zoeken is exact genoeg. Zon na s telt niet: dan laadt
-    de auto al op vol vermogen.
+    de auto al op vol vermogen. Piekblokken tellen niet als laadtijd.
     """
     p = config.max_vermogen_kw
     eind = vertrek - config.marge
-    zonder_zon = eind - timedelta(hours=energie / p)
+    zonder_zon = start_voor(eind, timedelta(hours=energie / p), piek)
     if not perioden or zonder_zon >= eind:
         return zonder_zon, 0.0
 
@@ -165,7 +176,7 @@ def _laatste_start(
         )
 
     def genoeg(s: datetime) -> bool:
-        net_uren = max((eind - s).total_seconds(), 0) / 3600
+        net_uren = vrije_tijd(s, eind, piek).total_seconds() / 3600
         return zon(s) + p * net_uren >= energie
 
     if zonder_zon <= nu or not genoeg(nu):
@@ -195,6 +206,7 @@ def bereken_doelplan(
     config: PlannerConfig,
     zon_perioden: tuple[Periode, ...] = (),
     laadlimiet: float | None = None,
+    piek: tuple[Blok, ...] = (),
 ) -> Doelplan:
     """Benodigde energie (netzijde), laatste starttijd en verwachte laadstand.
 
@@ -215,7 +227,7 @@ def bereken_doelplan(
     zon_kwh = 0.0
     if energie > 0:
         start, zon_kwh = _laatste_start(
-            _utc(nu), _utc(vertrek.tijd), energie, zon_perioden, config
+            _utc(nu), _utc(vertrek.tijd), energie, zon_perioden, config, piek
         )
         laatste_start = start.astimezone(vertrek.tijd.tzinfo)
 
@@ -242,6 +254,8 @@ def bereken_doelplan(
         huisverbruik_kw=config.huisverbruik_kw,
         min_laad_kw=config.min_zon_kw,
         limiet=plafond,
+        piek=piek,
+        deadline=_utc(vertrek.tijd) - config.marge,
     )[-1].laadstand
     return Doelplan(
         vertrek=vertrek,
@@ -270,6 +284,19 @@ def boost_gehaald(
     return laadstand >= boost_plafond(boost_tot, laadlimiet) - LAADSTAND_TOLERANTIE
 
 
+def _piek_te_krap(
+    nu: datetime, doelplan: Doelplan, invoer: PlannerInput, config: PlannerConfig
+) -> bool:
+    """Haalt alleen de tijd buiten de piek het doel niet meer? Dan in de piek laden.
+
+    Zon telt hier niet mee: piekuren vallen 's avonds, en een gemist doel is
+    erger dan wat netstroom in de piek.
+    """
+    eind = _utc(doelplan.vertrek.tijd) - config.marge
+    vrij_uur = vrije_tijd(nu, eind, invoer.piek).total_seconds() / 3600
+    return vrij_uur * config.max_vermogen_kw < doelplan.benodigde_energie_kwh - 0.01
+
+
 def _kandidaat(
     invoer: PlannerInput, doelplan: Doelplan | None, config: PlannerConfig
 ) -> tuple[Strategie, str]:
@@ -291,16 +318,26 @@ def _kandidaat(
         return Strategie.BOOST, f"Boost tot {plafond:.0f}%: nu {invoer.laadstand:.0f}%"
 
     nu = _utc(invoer.nu)
+    piek_tot = piek_einde(nu, invoer.piek)
     if doelplan is not None:
         vertrek = doelplan.vertrek
         doel = f"{vertrek.laadstand}% om {_klok(vertrek.tijd, vertrek.tijd, nu)}"
 
-        if doelplan.laatste_start is not None and nu >= _utc(doelplan.laatste_start):
+        if (
+            doelplan.laatste_start is not None
+            and nu >= _utc(doelplan.laatste_start)
+            and (piek_tot is None or _piek_te_krap(nu, doelplan, invoer, config))
+        ):
             if not doelplan.haalbaar:
                 return (
                     Strategie.DOEL,
                     f"Doel {doel} niet haalbaar; verwacht "
                     f"{doelplan.verwachte_laadstand:.0f}% bij vertrek",
+                )
+            if piek_tot is not None:
+                return (
+                    Strategie.DOEL,
+                    f"Doel {doel}: netladen in de piekuren, anders niet op tijd",
                 )
             return (
                 Strategie.DOEL,
@@ -308,7 +345,7 @@ def _kandidaat(
                 f"{_klok(doelplan.laatste_start, vertrek.tijd, nu)}",
             )
 
-        if config.voorverwarmen > timedelta(0):
+        if vertrek.voorverwarmen and config.voorverwarmen > timedelta(0):
             venster_start = _utc(vertrek.tijd) - config.voorverwarmen
             if venster_start <= nu < _utc(vertrek.tijd):
                 return (
@@ -316,11 +353,30 @@ def _kandidaat(
                     f"Voorverwarmen voor vertrek om {_klok(vertrek.tijd, vertrek.tijd, nu)}",
                 )
 
-        if invoer.netblok_actief and doelplan.benodigde_energie_kwh > 0:
+        if (
+            invoer.netblok_actief
+            and piek_tot is None
+            and doelplan.benodigde_energie_kwh > 0
+        ):
             return (
                 Strategie.NETBLOK,
                 f"Netblok: {doelplan.benodigde_energie_kwh:.1f} kWh nodig voor doel {doel}",
             )
+
+    if invoer.auto_aangesloten and piek_tot is not None:
+        referentie = invoer.nu if doelplan is None else doelplan.vertrek.tijd
+        reden = f"Piekuren tot {_klok(piek_tot, referentie, nu)}: geen netladen"
+        if doelplan is not None and doelplan.laatste_start is not None:
+            vertrek = doelplan.vertrek
+            start = _utc(doelplan.laatste_start)
+            wanneer = (
+                f"vanaf {_klok(start, vertrek.tijd, nu)}" if start > piek_tot else "na de piek"
+            )
+            reden += (
+                f"; doel {vertrek.laadstand}% om "
+                f"{_klok(vertrek.tijd, vertrek.tijd, nu)} blijft haalbaar, netladen {wanneer}"
+            )
+        return Strategie.PIEK, reden
 
     if invoer.auto_aangesloten:
         if doelplan is not None and doelplan.laatste_start is not None:
@@ -395,6 +451,7 @@ def plan(
             config,
             invoer.zon_perioden,
             invoer.laadlimiet,
+            invoer.piek,
         )
 
     strategie, reden = _kandidaat(invoer, doelplan, config)

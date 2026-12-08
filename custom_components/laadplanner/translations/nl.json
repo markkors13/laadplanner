@@ -54,7 +54,11 @@
           "netblok": "Netblokken (schedule-helper)",
           "max_stroom": "Maximale laadstroom per fase",
           "hysterese_min": "Minimale duur van een strategie",
-          "interval_s": "Update-interval"
+          "interval_s": "Update-interval",
+          "piek": "Piekuren van het net (schedule-helper)"
+        },
+        "data_description": {
+          "piek": "In deze uren laadt de auto niet van het net, tenzij een doel anders niet gehaald wordt. Laden op zon mag wel. Leeg = geen piekuren."
         }
       },
       "tarief": {
@@ -91,6 +95,9 @@
       },
       "boost_laadstand": {
         "name": "Boost tot laadstand"
+      },
+      "voorverwarm_stroom": {
+        "name": "Voorverwarmstroom"
       }
     },
     "sensor": {
@@ -102,6 +109,7 @@
           "doel": "Doel",
           "voorverwarmen": "Voorverwarmen",
           "netblok": "Netblok",
+          "piek": "Piekuren",
           "zon": "Zon",
           "onbekend": "Onbekend"
         }
@@ -195,6 +203,10 @@
         "afstand_km": {
           "name": "Afstand",
           "description": "Gewenste actieradius bij vertrek; wordt omgerekend met het bereik bij volle accu."
+        },
+        "voorverwarmen": {
+          "name": "Voorverwarmen",
+          "description": "Laadpaal levert stroom in het venster vóór vertrek, zodat voorverwarmen niet uit de accu gaat."
         }
       }
     },

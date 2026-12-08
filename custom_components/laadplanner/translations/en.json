@@ -54,7 +54,11 @@
           "netblok": "Grid blocks (schedule helper)",
           "max_stroom": "Maximum charging current per phase",
           "hysterese_min": "Minimum duration of a strategy",
-          "interval_s": "Update interval"
+          "interval_s": "Update interval",
+          "piek": "Grid peak hours (schedule helper)"
+        },
+        "data_description": {
+          "piek": "During these hours the car does not charge from the grid unless a goal would otherwise be missed. Solar charging is allowed. Empty = no peak hours."
         }
       },
       "tarief": {
@@ -91,6 +95,9 @@
       },
       "boost_laadstand": {
         "name": "Boost target charge level"
+      },
+      "voorverwarm_stroom": {
+        "name": "Preconditioning current"
       }
     },
     "sensor": {
@@ -102,6 +109,7 @@
           "doel": "Target",
           "voorverwarmen": "Preconditioning",
           "netblok": "Grid block",
+          "piek": "Peak hours",
           "zon": "Solar",
           "onbekend": "Unknown"
         }
@@ -195,6 +203,10 @@
         "afstand_km": {
           "name": "Distance",
           "description": "Desired range at departure; converted using the range at full battery."
+        },
+        "voorverwarmen": {
+          "name": "Precondition",
+          "description": "The charger supplies power in the window before departure, so preconditioning does not drain the battery."
         }
       }
     },

@@ -50,6 +50,7 @@ from .const import (
     CONF_MAX_VERMOGEN_KW,
     CONF_NET_VERMOGEN,
     CONF_NETBLOK,
+    CONF_PIEK,
     CONF_PEBLAR_ENERGIE_TOTAAL,
     CONF_PEBLAR_LADEN,
     CONF_PEBLAR_LIMIETBRON,
@@ -98,6 +99,10 @@ from .const import (
     MIN_STROOM,
     STANDAARD_BOOST_LAADSTAND,
     STANDAARD_VOORVERWARMEN_MIN,
+    STANDAARD_VOORVERWARM_STROOM,
+    STANDAARD_PIEK,
+    PIEK_VERVERS,
+    MAX_STROOM,
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
 )
@@ -127,6 +132,7 @@ from .schatting import (
     werk_anker_bij,
     leer_rendement,
 )
+from .piek import Blok, blokken_uit_schema, piek_einde, samenvoegen
 from .zonprognose import Periode, lees_perioden
 from .sessie import (
     MAX_GAT,
@@ -225,6 +231,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
         self.terugkerend: list[TerugkerendDoel] = []
         self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
+        self.voorverwarm_stroom: int = STANDAARD_VOORVERWARM_STROOM
         self.boost_laadstand: int = STANDAARD_BOOST_LAADSTAND
         self.eenmalig: list[EenmaligDoel] = []
         self.anker: Anker | None = None
@@ -244,6 +251,11 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.zon_perioden: tuple[Periode, ...] = ()
         # Pushmeldingen per telefoon: {dienst: {"aan", "soorten"}}.
         self.meldingen: dict[str, dict[str, Any]] = {}
+        # Piekuren: weekschema uit de schedule-helper en de blokken daaruit.
+        self._piek_schema: dict[str, Any] | None = None
+        self._piek_schema_van: str | None = None
+        self._piek_geladen: datetime | None = None
+        self.piek_blokken: tuple[Blok, ...] = ()
 
     # -- opslag -------------------------------------------------------------
 
@@ -263,6 +275,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self._bewaar()
         self.voorverwarmen_min = int(
             data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
+        )
+        self.voorverwarm_stroom = int(
+            data.get("voorverwarm_stroom", STANDAARD_VOORVERWARM_STROOM)
         )
         self.boost_laadstand = int(
             data.get("boost_laadstand", STANDAARD_BOOST_LAADSTAND)
@@ -307,6 +322,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         return {
             "terugkerend": [doel.naar_dict() for doel in self.terugkerend],
             "voorverwarmen_min": self.voorverwarmen_min,
+            "voorverwarm_stroom": self.voorverwarm_stroom,
             "boost_laadstand": self.boost_laadstand,
             "eenmalig": [doel.naar_dict() for doel in self.eenmalig],
             "anker": None if self.anker is None else self.anker.naar_dict(),
@@ -461,6 +477,63 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         """Geschat bereik met volle accu, voor doelen in km."""
         return self.getal(CONF_AUTO_BEREIK_VOL)
 
+    @property
+    def piek_entiteit(self) -> str | None:
+        """Schedule-helper met de piekuren. Zonder optie de standaard, als die bestaat."""
+        gekozen = self._optie(CONF_PIEK, None)
+        if gekozen is None:
+            return STANDAARD_PIEK if self.hass.states.get(STANDAARD_PIEK) else None
+        return gekozen or None
+
+    async def _async_piek_blokken(self, nu: datetime) -> tuple[Blok, ...]:
+        """Piekblokken voor de komende dagen uit het weekschema.
+
+        Het schema wordt eens per PIEK_VERVERS minuten opgehaald. Staat de
+        helper nu aan terwijl het schema dat niet zegt (net gewijzigd), dan telt
+        de huidige stand tot het volgende omschakelmoment.
+        """
+        entity_id = self.piek_entiteit
+        if not entity_id:
+            self._piek_schema = None
+            return ()
+        verouderd = (
+            self._piek_schema_van != entity_id
+            or self._piek_geladen is None
+            or nu - self._piek_geladen >= timedelta(minutes=PIEK_VERVERS)
+        )
+        if verouderd and entity_id.startswith("schedule."):
+            try:
+                antwoord = await self.hass.services.async_call(
+                    "schedule",
+                    "get_schedule",
+                    {"entity_id": entity_id},
+                    blocking=True,
+                    return_response=True,
+                )
+                self._piek_schema = (antwoord or {}).get(entity_id) or {}
+            except (HomeAssistantError, vol.Invalid) as err:
+                _LOGGER.warning("Piekuren uit %s lezen mislukt: %s", entity_id, err)
+                self._piek_schema = self._piek_schema if self._piek_schema_van == entity_id else None
+            self._piek_schema_van = entity_id
+            self._piek_geladen = nu
+        blokken = (
+            blokken_uit_schema(self._piek_schema, nu, dt_util.get_default_time_zone())
+            if self._piek_schema
+            else ()
+        )
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state == STATE_ON and piek_einde(nu, blokken) is None:
+            volgende = state.attributes.get("next_event")
+            if isinstance(volgende, str):
+                volgende = dt_util.parse_datetime(volgende)
+            einde = (
+                volgende
+                if isinstance(volgende, datetime) and volgende > nu
+                else nu + timedelta(minutes=PIEK_VERVERS)
+            )
+            blokken = samenvoegen([*blokken, (nu, einde)])
+        return blokken
+
     def _netblok_actief(self) -> bool:
         entity_id = self._optie(CONF_NETBLOK, None)
         return bool(entity_id) and self._state(entity_id=entity_id) == STATE_ON
@@ -477,6 +550,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         ]
         if netblok := self._optie(CONF_NETBLOK, None):
             entiteiten.append(netblok)
+        if piek := self.piek_entiteit:
+            entiteiten.append(piek)
         if not entiteiten:
             return
 
@@ -556,6 +631,27 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.voorverwarmen_min = int(minuten)
         self._bewaar()
         await self.async_refresh()
+
+    async def async_zet_voorverwarm_stroom(self, stroom: int) -> None:
+        self.voorverwarm_stroom = int(min(max(stroom, MIN_STROOM), MAX_STROOM))
+        self._bewaar()
+        await self.async_refresh()
+
+    async def async_zet_eenmalig_voorverwarmen(self, vertrek: datetime, aan: bool) -> bool:
+        """Voorverwarmen aan of uit voor het eenmalige doel met deze vertrektijd."""
+        gevonden = False
+        doelen = []
+        for doel in self.eenmalig:
+            if dt_util.as_utc(doel.vertrek) == dt_util.as_utc(vertrek):
+                doel = replace(doel, voorverwarmen=aan)
+                gevonden = True
+            doelen.append(doel)
+        if not gevonden:
+            return False
+        self.eenmalig = doelen
+        self._bewaar()
+        await self.async_refresh()
+        return True
 
     async def async_voeg_eenmalig_toe(self, doel: EenmaligDoel) -> None:
         self.eenmalig = verwijder_verlopen(dt_util.now(), [*self.eenmalig, doel])
@@ -942,6 +1038,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
 
         zon_perioden = self.zon_perioden = self.lees_zon_perioden()
+        piek = self.piek_blokken = await self._async_piek_blokken(nu)
         beslissing = plan(
             PlannerInput(
                 nu=nu,
@@ -955,6 +1052,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 netblok_actief=self._netblok_actief(),
                 zon_perioden=zon_perioden,
                 laadlimiet=laadlimiet,
+                piek=piek,
             ),
             self._vorige,
             self.planner_config(),
@@ -1001,7 +1099,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:
-        gewenst = gewenste_instellingen(strategie, self._max_stroom)
+        gewenst = gewenste_instellingen(
+            strategie, self._max_stroom, self.voorverwarm_stroom
+        )
         if gewenst is None:
             return
         huidig = self._toestand()

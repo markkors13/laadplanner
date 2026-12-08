@@ -1,12 +1,18 @@
-"""Het boostdoel en het voorverwarmvenster."""
+"""Het boostdoel, het voorverwarmvenster en de voorverwarmstroom."""
 
 from __future__ import annotations
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfElectricCurrent,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import MAX_STROOM, MIN_STROOM
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
 from .entity import LaadplannerEntity
 
@@ -20,6 +26,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             Voorverwarmen(coordinator),
+            VoorverwarmStroom(coordinator),
             BoostLaadstand(coordinator),
         ]
     )
@@ -47,6 +54,30 @@ class Voorverwarmen(LaadplannerEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         await self.coordinator.async_zet_voorverwarmen(round(value))
+
+
+class VoorverwarmStroom(LaadplannerEntity, NumberEntity):
+    """Laadstroom per fase tijdens voorverwarmen."""
+
+    _domein = "number"
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:current-ac"
+    _attr_native_min_value = MIN_STROOM
+    _attr_native_max_value = MAX_STROOM
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator: LaadplannerCoordinator) -> None:
+        super().__init__(coordinator, "voorverwarm_stroom")
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.voorverwarm_stroom
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.coordinator.async_zet_voorverwarm_stroom(round(value))
 
 
 class BoostLaadstand(LaadplannerEntity, NumberEntity):

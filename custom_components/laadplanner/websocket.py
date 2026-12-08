@@ -45,6 +45,7 @@ def async_registreer(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_data)
     websocket_api.async_register_command(hass, ws_csv)
     websocket_api.async_register_command(hass, ws_eenmalig_verwijderen)
+    websocket_api.async_register_command(hass, ws_eenmalig_voorverwarmen)
     websocket_api.async_register_command(hass, ws_terugkerend_bewaren)
     websocket_api.async_register_command(hass, ws_terugkerend_verwijderen)
     websocket_api.async_register_command(hass, ws_meldingen)
@@ -96,6 +97,8 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
                 huisverbruik_kw=config.huisverbruik_kw,
                 min_laad_kw=config.min_zon_kw,
                 limiet=max(limiet, 1.0),
+                piek=coordinator.piek_blokken,
+                deadline=None if vertrek is None else vertrek.tijd - config.marge,
             )
         ]
     zon = [
@@ -133,6 +136,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "afstand_km": vertrek.afstand_km,
             "dagen": vertrek.dagen,
             "doel_id": vertrek.doel_id,
+            "voorverwarmen": vertrek.voorverwarmen,
         },
         "terugkerend": [
             {**doel.naar_dict(), "label": doel.label} for doel in coordinator.terugkerend
@@ -148,6 +152,12 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "effectief_doel": plan_.effectief_doel,
         },
         "zon_actief": zon_actief,
+        "piek_entiteit": coordinator.piek_entiteit,
+        "piek": [
+            {"van": _iso(start.astimezone(tijdzone)), "tot": _iso(einde.astimezone(tijdzone))}
+            for start, einde in coordinator.piek_blokken
+            if einde > nu and start < tot
+        ],
         "afwijking": None if data is None else data.afwijking,
         "zon": zon,
         "verloop": verloop,
@@ -157,6 +167,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
                 "vertrek": _iso(doel.vertrek),
                 "laadstand": doel.laadstand,
                 "afstand_km": doel.afstand_km,
+                "voorverwarmen": doel.voorverwarmen,
             }
             for doel in sorted(coordinator.eenmalig, key=lambda d: d.vertrek)
         ],
@@ -185,6 +196,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "rendement_geleerd": coordinator.rendement_geleerd is not None,
             "marge_min": round(config.marge.total_seconds() / 60),
             "huisverbruik_w": round(config.huisverbruik_kw * 1000),
+            "voorverwarm_stroom": coordinator.voorverwarm_stroom,
         },
     }
 
@@ -239,6 +251,28 @@ async def ws_eenmalig_verwijderen(
     connection.send_result(msg["id"], {"verwijderd": verwijderd})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/eenmalig_voorverwarmen",
+        vol.Required("vertrek"): str,
+        vol.Required("voorverwarmen"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_eenmalig_voorverwarmen(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    vertrek = dt_util.parse_datetime(msg["vertrek"])
+    if vertrek is None:
+        connection.send_error(msg["id"], "ongeldig", "Ongeldige vertrektijd")
+        return
+    gevonden = await coordinator.async_zet_eenmalig_voorverwarmen(vertrek, msg["voorverwarmen"])
+    connection.send_result(msg["id"], {"gevonden": gevonden})
+
+
 def _tijd(waarde: str) -> time:
     try:
         return time.fromisoformat(waarde).replace(second=0, microsecond=0)
@@ -256,6 +290,7 @@ def _tijd(waarde: str) -> time:
         vol.Required("tijd"): _tijd,
         vol.Required("laadstand"): vol.All(vol.Coerce(int), vol.Range(min=10, max=100)),
         vol.Optional("actief", default=True): bool,
+        vol.Optional("voorverwarmen", default=True): bool,
     }
 )
 @websocket_api.async_response
@@ -272,6 +307,7 @@ async def ws_terugkerend_bewaren(
         tijd=msg["tijd"],
         laadstand=msg["laadstand"],
         actief=msg["actief"],
+        voorverwarmen=msg["voorverwarmen"],
     )
     await coordinator.async_bewaar_terugkerend(doel)
     connection.send_result(msg["id"], {"doel_id": doel.id})

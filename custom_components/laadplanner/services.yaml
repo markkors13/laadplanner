@@ -18,6 +18,10 @@ eenmalig_doel_toevoegen:
           max: 1000
           unit_of_measurement: km
           mode: box
+    voorverwarmen:
+      default: true
+      selector:
+        boolean:
 
 eenmalige_doelen_wissen:
 

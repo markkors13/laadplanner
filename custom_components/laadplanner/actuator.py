@@ -80,11 +80,19 @@ def begrens_stroom(stroom_a: float) -> float:
 
 
 def gewenste_instellingen(
-    strategie: Strategie, max_stroom_a: float
+    strategie: Strategie,
+    max_stroom_a: float,
+    voorverwarm_stroom_a: float | None = None,
 ) -> PeblarInstellingen | None:
-    """Instellingen per strategie; None = niets aansturen."""
+    """Instellingen per strategie; None = niets aansturen.
+
+    Voorverwarmen laadt met de (lagere) voorverwarmstroom, nooit boven de
+    maximale stroom. Piek laadt alleen op zon, net als Zon.
+    """
     stroom = begrens_stroom(max_stroom_a)
-    if strategie is Strategie.ZON:
+    if strategie is Strategie.VOORVERWARMEN and voorverwarm_stroom_a is not None:
+        stroom = min(stroom, begrens_stroom(voorverwarm_stroom_a))
+    if strategie in (Strategie.ZON, Strategie.PIEK):
         return PeblarInstellingen(
             modus=PEBLAR_MODUS_ZON, stroom_a=stroom, net_doel_w=0.0, laden_aan=True
         )

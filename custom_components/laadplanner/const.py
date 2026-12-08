@@ -72,6 +72,8 @@ CONF_RENDEMENT_PCT = "rendement_pct"
 CONF_MARGE_MIN = "marge_min"
 CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
+# Schedule-helper met de piekuren van het net; "" = geen piekuren.
+CONF_PIEK = "piek"
 # Oude optie: één notify-dienst voor pushmeldingen ("" = geen push). Nu stel
 # je pushmeldingen per telefoon in op het tabblad Instellingen.
 CONF_MELDING_DIENST = "melding_dienst"
@@ -92,6 +94,9 @@ STANDAARD_RENDEMENT_PCT = 90
 STANDAARD_MARGE_MIN = 30
 STANDAARD_POLL_MIN = 15
 STANDAARD_NETBLOK = "schedule.laadblok_net"
+STANDAARD_PIEK = "schedule.piekuren_net"
+# Zo vaak wordt het weekschema van de piekuren opnieuw opgehaald.
+PIEK_VERVERS = 10  # minuten
 STANDAARD_SOLCAST_ENTITEITEN = [
     "sensor.solcast_pv_forecast_forecast_today",
     "sensor.solcast_pv_forecast_forecast_tomorrow",
@@ -104,6 +109,8 @@ STANDAARD_HUISVERBRUIK_W = 400
 
 # Doelen (opgeslagen in de Store), standaard zoals in het prototype.
 STANDAARD_VOORVERWARMEN_MIN = 30
+# Stroom tijdens voorverwarmen (A); 6 A op 3 fasen is ongeveer 4,1 kW.
+STANDAARD_VOORVERWARM_STROOM = 6
 STANDAARD_BOOST_LAADSTAND = 80
 
 # Polestar-data ouder dan dit krijgt een veiligheidstoeslag, tenzij de auto
@@ -164,3 +171,4 @@ EVENT_SESSIE = f"{DOMAIN}_sessie"
 ATTR_VERTREK = "vertrek"
 ATTR_LAADSTAND = "laadstand"
 ATTR_AFSTAND_KM = "afstand_km"
+ATTR_VOORVERWARMEN = "voorverwarmen"

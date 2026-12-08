@@ -3,7 +3,8 @@
 Pure Python zonder Home Assistant. Simuleert in stappen: zon-overschot zolang
 de auto onder zijn laadlimiet zit (ook boven het doel), vanaf de laatste
 starttijd aangevuld van het net tot precies het doel, en nooit boven de
-laadlimiet van de auto.
+laadlimiet van de auto. In piekuren pauzeert het netladen, behalve als de
+tijd buiten de piek tot de deadline niet meer genoeg is (zoals de planner).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from .piek import Blok, piek_einde, vrije_tijd
 from .zonprognose import Periode
 
 
@@ -43,6 +45,26 @@ def zon_overschot(
     return 0.0
 
 
+def _net_toegestaan(
+    tijd: datetime,
+    soc: float,
+    doel: float,
+    piek: Sequence[Blok],
+    deadline: datetime | None,
+    max_laad_kw: float,
+    rendement: float,
+    capaciteit_kwh: float,
+) -> bool:
+    """Buiten de piek altijd; in de piek alleen als het anders niet op tijd lukt."""
+    if not piek or piek_einde(tijd, piek) is None:
+        return True
+    if deadline is None:
+        return False
+    nodig_kwh = (doel - soc) / 100 * capaciteit_kwh / rendement
+    vrij_uur = vrije_tijd(tijd, deadline, piek).total_seconds() / 3600
+    return vrij_uur * max_laad_kw < nodig_kwh - 0.01
+
+
 def bereken_verloop(
     nu: datetime,
     tot: datetime,
@@ -58,6 +80,8 @@ def bereken_verloop(
     min_laad_kw: float,
     limiet: float = 100.0,
     stap: timedelta = timedelta(minutes=15),
+    piek: Sequence[Blok] = (),
+    deadline: datetime | None = None,
 ) -> list[Punt]:
     """Punten van `nu` tot en met `tot`, ervan uitgaand dat de auto aangesloten blijft."""
     tijd = nu.astimezone(UTC)
@@ -74,6 +98,10 @@ def bereken_verloop(
                 and doel is not None
                 and tijd >= start_net
                 and soc < doel
+                and _net_toegestaan(
+                    tijd, soc, doel, piek, deadline,
+                    max_laad_kw, rendement, capaciteit_kwh,
+                )
             ):
                 net = max_laad_kw - zon
         punten.append(Punt(tijd, round(soc, 2), round(zon, 3), round(net, 3)))

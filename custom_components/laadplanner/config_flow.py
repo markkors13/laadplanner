@@ -34,6 +34,7 @@ from .const import (
     CONF_MAX_VERMOGEN_KW,
     CONF_NET_VERMOGEN,
     CONF_NETBLOK,
+    CONF_PIEK,
     CONF_PEBLAR_ENERGIE_TOTAAL,
     CONF_POLL_MIN,
     CONF_RENDEMENT_PCT,
@@ -61,6 +62,7 @@ from .const import (
     STANDAARD_MAX_STROOM,
     STANDAARD_MAX_VERMOGEN_KW,
     STANDAARD_NETBLOK,
+    STANDAARD_PIEK,
     STANDAARD_POLL_MIN,
     STANDAARD_RENDEMENT_PCT,
     STANDAARD_HUISVERBRUIK_W,
@@ -148,6 +150,9 @@ OPTIES_SCHEMA = vol.Schema(
         vol.Required(CONF_MARGE_MIN, default=STANDAARD_MARGE_MIN): _getal(0, 180, 5, "min"),
         vol.Required(CONF_POLL_MIN, default=STANDAARD_POLL_MIN): _getal(0, 60, 5, "min"),
         vol.Optional(CONF_NETBLOK): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="schedule")
+        ),
+        vol.Optional(CONF_PIEK): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="schedule")
         ),
         vol.Required(CONF_MAX_STROOM, default=STANDAARD_MAX_STROOM): selector.NumberSelector(
@@ -291,8 +296,10 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
                 for sleutel, waarde in self.config_entry.options.items()
                 if sleutel == CONF_TARIEVEN or sleutel in ZON_SLEUTELS
             }
+            # Leeg gelaten = bewust geen piekuren (anders telt de standaard).
+            opties[CONF_PIEK] = user_input.get(CONF_PIEK) or ""
             for sleutel, waarde in user_input.items():
-                if sleutel == CONF_NETBLOK:
+                if sleutel in (CONF_NETBLOK, CONF_PIEK):
                     opties[sleutel] = waarde
                 elif sleutel in KOMMAGETALLEN:
                     opties[sleutel] = float(waarde)
@@ -306,6 +313,10 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
             and _bestaat(self.hass, STANDAARD_NETBLOK)
         ):
             huidig[CONF_NETBLOK] = STANDAARD_NETBLOK
+        if CONF_PIEK not in huidig and _bestaat(self.hass, STANDAARD_PIEK):
+            huidig[CONF_PIEK] = STANDAARD_PIEK
+        if not huidig.get(CONF_PIEK):
+            huidig.pop(CONF_PIEK, None)
         return self.async_show_form(
             step_id="instellingen",
             data_schema=self.add_suggested_values_to_schema(OPTIES_SCHEMA, huidig),

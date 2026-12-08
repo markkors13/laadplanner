@@ -57,6 +57,7 @@ def _vertrek_attributen(data: LaadplannerData) -> dict[str, Any]:
         "afstand_km": data.vertrek.afstand_km,
         "dagen": data.vertrek.dagen,
         "doel_id": data.vertrek.doel_id,
+        "voorverwarmen": data.vertrek.voorverwarmen,
         "verwachte_laadstand": None if plan_ is None else plan_.verwachte_laadstand,
         "haalbaar": None if plan_ is None else plan_.haalbaar,
     }

@@ -23,11 +23,12 @@ const E = {
   lopend: "sensor.laadplanner_lopende_sessie",
   laatste: "sensor.laadplanner_laatste_sessie",
   voorverwarmen: "number.laadplanner_voorverwarmen",
+  voorverwarmStroom: "number.laadplanner_voorverwarm_stroom",
 };
 const PERIODE = (soort, periode) => `sensor.laadplanner_${soort}_${periode}`;
 const DAGEN = ["ma", "di", "wo", "do", "vr", "za", "zo"];
 // Standaard voor een nieuw terugkerend doel: werkdagen 07:30, 80 %.
-const NIEUW_DOEL = { dagen: [0, 1, 2, 3, 4], tijd: "07:30", laadstand: 80, actief: true };
+const NIEUW_DOEL = { dagen: [0, 1, 2, 3, 4], tijd: "07:30", laadstand: 80, actief: true, voorverwarmen: true };
 
 const STRATEGIEEN = {
   nu_maximaal: ["Nu maximaal", "var(--lp-net)"],
@@ -35,6 +36,7 @@ const STRATEGIEEN = {
   doel: ["Doel", "var(--lp-net)"],
   voorverwarmen: ["Voorverwarmen", "var(--lp-net)"],
   netblok: ["Netblok", "var(--lp-net)"],
+  piek: ["Piekuren", "var(--lp-piek)"],
   zon: ["Zon", "var(--lp-zon)"],
   onbekend: ["Onbekend", "var(--secondary-text-color)"],
 };
@@ -395,6 +397,12 @@ class LaadplannerPanel extends HTMLElement {
       case "eenmalig-verwijderen":
         this._eenmaligVerwijderen(waarde);
         break;
+      case "eenmalig-voorverwarmen":
+        this._eenmaligVoorverwarmen(waarde, doel.dataset.aan !== "ja");
+        break;
+      case "doel-voorverwarmen":
+        this._doelWijzigen(doel.dataset.doel, { voorverwarmen: waarde !== "aan" });
+        break;
       case "doel-dag":
         this._doelDag(doel.dataset.doel, Number(waarde));
         break;
@@ -481,6 +489,7 @@ class LaadplannerPanel extends HTMLElement {
     }
     const data = { vertrek: `${moment.replace("T", " ")}:00` };
     data[this._doelSoort === "km" ? "afstand_km" : "laadstand"] = waarde;
+    data.voorverwarmen = root.getElementById("em-voorverwarmen")?.checked ?? true;
     await this._dienst("laadplanner", "eenmalig_doel_toevoegen", data, "eenmalig");
     this._laad();
   }
@@ -521,6 +530,7 @@ class LaadplannerPanel extends HTMLElement {
         tijd: doel.tijd,
         laadstand: doel.laadstand,
         actief: doel.actief,
+        voorverwarmen: doel.voorverwarmen !== false,
       });
     } catch (err) {
       this._melding(foutTekst(err));
@@ -533,6 +543,18 @@ class LaadplannerPanel extends HTMLElement {
   async _doelVerwijderen(id) {
     try {
       await this._hass.callWS({ type: "laadplanner/terugkerend_verwijderen", doel_id: id });
+    } catch (err) {
+      this._melding(foutTekst(err));
+    }
+    this._laad();
+  }
+
+  async _eenmaligVoorverwarmen(vertrek, aan) {
+    const doel = (this._data?.eenmalig || []).find((d) => d.vertrek === vertrek);
+    if (doel) doel.voorverwarmen = aan;
+    this._render();
+    try {
+      await this._hass.callWS({ type: "laadplanner/eenmalig_voorverwarmen", vertrek, voorverwarmen: aan });
     } catch (err) {
       this._melding(foutTekst(err));
     }
@@ -826,6 +848,7 @@ class LaadplannerPanel extends HTMLElement {
           <span><i style="background:var(--lp-zon)"></i>zon voor de auto</span>
           <span><i style="background:var(--lp-zon);opacity:.3"></i>zon totaal</span>
           <span><i style="background:var(--lp-net)"></i>netladen</span>
+          ${d.piek?.length ? '<span><i style="background:var(--lp-piek);opacity:.5"></i>piekuren</span>' : ""}
           <span><i class="lijn"></i>laadstand</span>
         </div>
         ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Inschakelen via de opties.</p>'}
@@ -856,6 +879,13 @@ class LaadplannerPanel extends HTMLElement {
     }
     delen.push(`<text x="${W - m.r + 6}" y="${yKw(kwSchaal) + 4}" class="as">${kwSchaal} kW</text>`);
     delen.push(`<text x="${W - m.r + 6}" y="${yKw(0) + 4}" class="as">0</text>`);
+
+    // Piekuren: grijze banden, daarin laadt de auto liever niet van het net.
+    for (const blok of d.piek || []) {
+      const a = binnen(x(blok.van));
+      const b = binnen(x(blok.tot));
+      if (b > a) delen.push(`<rect x="${a}" y="${m.t}" width="${b - a}" height="${H - m.t - m.b}" class="band-piek"/>`);
+    }
 
     // Netladen: banden waar het verloop net-vermogen heeft.
     const punten = d.verloop;
@@ -931,6 +961,9 @@ class LaadplannerPanel extends HTMLElement {
       const soc = tb > ta ? a.soc + ((b.soc - a.soc) * (t - ta)) / (tb - ta) : a.soc;
       const z = d.zon.find((q) => Date.parse(q.t) <= t && t < Date.parse(q.t) + 30 * 60_000);
       const regels = [`<div class="waarde"><i style="background:var(--primary-text-color)"></i>laadstand<b>${fmt(soc)}%</b></div>`];
+      if ((d.piek || []).some((blok) => Date.parse(blok.van) <= t && t < Date.parse(blok.tot))) {
+        regels.push(`<div class="waarde"><i style="background:var(--lp-piek)"></i>piekuren<b>geen netladen</b></div>`);
+      }
       if (a.net > 0 && t < tb) regels.push(`<div class="waarde"><i style="background:var(--lp-net)"></i>netladen<b>${fmt(a.net, 1)} kW</b></div>`);
       if (z && z.pv > 0) {
         regels.push(`<div class="waarde"><i style="background:var(--lp-zon)"></i>zon voor de auto<b>${fmt(z.auto, 1)} kW</b></div>`);
@@ -1006,6 +1039,7 @@ class LaadplannerPanel extends HTMLElement {
             <div class="rij-titel">${this._dagTijd(doel.vertrek)}</div>
             <div class="sub">${doel.afstand_km ? `${fmt(doel.afstand_km)} km → ` : ""}${fmt(doel.laadstand)}%</div>
           </div>
+          <button class="chipknop ${doel.voorverwarmen !== false ? "aan" : ""}" data-actie="eenmalig-voorverwarmen" data-waarde="${esc(doel.vertrek)}" data-aan="${doel.voorverwarmen !== false ? "ja" : "nee"}" aria-pressed="${doel.voorverwarmen !== false}" title="Voorverwarmen vóór vertrek">voorverwarmen</button>
           <button class="icoon" data-actie="eenmalig-verwijderen" data-waarde="${esc(doel.vertrek)}" aria-label="Verwijderen">✕</button>
         </li>`,
       )
@@ -1025,6 +1059,7 @@ class LaadplannerPanel extends HTMLElement {
             <button class="${km ? "actief" : ""}" data-actie="doelsoort" data-waarde="km" role="radio" aria-checked="${km}">Afstand</button>
           </div>
           <label>${km ? "Afstand (km)" : "Laadstand (%)"}<input id="em-waarde" type="number" inputmode="numeric" min="1" max="${km ? 1000 : 100}" value="${km ? 300 : 80}"></label>
+          <label class="vinkje"><input id="em-voorverwarmen" type="checkbox" checked> Voorverwarmen vóór vertrek</label>
           <button class="knop" data-actie="eenmalig-toevoegen" ${this._bezig.has("eenmalig") ? "disabled" : ""}>Doel toevoegen</button>
         </div>
       </section>`;
@@ -1232,7 +1267,7 @@ class LaadplannerPanel extends HTMLElement {
       }).join("");
       return `<section class="kaart">
         <div class="schakelrij">
-          <div><div class="rij-titel">${esc(doel.label)} · ${esc(doel.tijd)}</div><div class="sub">Terugkerend doel · ${fmt(doel.laadstand)}%</div></div>
+          <div><div class="rij-titel">${esc(doel.label)} · ${esc(doel.tijd)}</div><div class="sub">Terugkerend doel · ${fmt(doel.laadstand)}%${doel.voorverwarmen !== false ? " · voorverwarmen" : ""}</div></div>
           <button class="schakelaar ${doel.actief ? "aan" : ""}" role="switch" aria-checked="${doel.actief}" aria-label="Doel ${esc(doel.label)} actief" data-actie="doel-actief" data-doel="${id}" data-waarde="${doel.actief ? "aan" : "uit"}" ${bezig}><span></span></button>
         </div>
         <div class="formulier ${doel.actief ? "" : "gedimd"}">
@@ -1241,11 +1276,16 @@ class LaadplannerPanel extends HTMLElement {
           <label>Laadstand <output id="stand-${id}">${fmt(doel.laadstand)}%</output>
             <input type="range" min="10" max="100" step="5" value="${doel.laadstand}" data-doel="${id}" data-veld="laadstand" data-toon="stand-${id}">
           </label>
+          <div class="schakelrij">
+            <div><div>Voorverwarmen</div><div class="sub">Laadpaal levert stroom vlak vóór vertrek, zodat het klimaat niet uit de accu komt.</div></div>
+            <button class="schakelaar ${doel.voorverwarmen !== false ? "aan" : ""}" role="switch" aria-checked="${doel.voorverwarmen !== false}" aria-label="Voorverwarmen voor ${esc(doel.label)}" data-actie="doel-voorverwarmen" data-doel="${id}" data-waarde="${doel.voorverwarmen !== false ? "aan" : "uit"}" ${bezig}><span></span></button>
+          </div>
           <button class="knop licht" data-actie="doel-verwijderen" data-doel="${id}">Doel verwijderen</button>
         </div>
       </section>`;
     }).join("");
     const voorverwarmen = getal(this._waarde(E.voorverwarmen)) ?? 30;
+    const voorverwarmStroom = getal(this._waarde(E.voorverwarmStroom)) ?? 6;
     const boostDoel = getal(this._waarde(E.boostDoel)) ?? 80;
     const i = d?.instellingen || {};
     const t = d?.tarief;
@@ -1266,7 +1306,10 @@ class LaadplannerPanel extends HTMLElement {
         <label class="regel">Voorverwarmen vóór vertrek
           <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"> min</span>
         </label>
-        <p class="sub">0 = uit. In dit venster laadt de auto van het net, zodat voorverwarmen niet uit de accu gaat.</p>
+        <label class="regel">Stroom tijdens voorverwarmen
+          <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="6" max="16" step="1" value="${voorverwarmStroom}" data-entiteit="${E.voorverwarmStroom}"> A</span>
+        </label>
+        <p class="sub">0 min = uit. In dit venster levert de laadpaal ${fmt(voorverwarmStroom)} A per fase (ongeveer ${fmt((voorverwarmStroom * 3 * 230) / 1000, 1)} kW), zodat voorverwarmen niet uit de accu gaat. Per doel in of uit te schakelen.</p>
       </section>
       <section class="kaart">
         <label>Boost tot laadstand <output id="stand-boost">${fmt(boostDoel)}%</output>
@@ -1285,6 +1328,7 @@ class LaadplannerPanel extends HTMLElement {
           <dt>Laadrendement</dt><dd>${fmt(rendement?.state, 1)}% <span class="sub">${rendement?.attributes?.bron === "geleerd" ? `geleerd uit ${fmt(rendement.attributes.metingen)} meting(en)` : "ingesteld"}</span></dd>
           <dt>Marge vóór vertrek</dt><dd>${fmt(i.marge_min)} min</dd>
           <dt>Zonnevoorspelling</dt><dd>${d?.zon_actief ? `aan, huisverbruik ${fmt(i.huisverbruik_w)} W` : "uit"}</dd>
+          <dt>Piekuren net</dt><dd>${d?.piek_entiteit ? esc(this._st(d.piek_entiteit)?.attributes?.friendly_name || d.piek_entiteit) : "geen"}</dd>
           <dt>Stroom van het net</dt><dd>${t ? `€ ${fmt(t.net, 5)}/kWh` : "–"}</dd>
           <dt>Zon in de auto</dt><dd>${t ? `€ ${fmt(t.zon_netto, 5)}/kWh` : "–"}</dd>
           <dt>Tarief geldig sinds</dt><dd>${t ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>
@@ -1293,7 +1337,7 @@ class LaadplannerPanel extends HTMLElement {
           ${this._hass?.user?.is_admin ? '<button class="knop" data-actie="opties">Opties wijzigen</button>' : ""}
           ${rendement?.attributes?.bron === "geleerd" ? '<button class="knop licht" data-actie="rendement-reset">Rendement resetten</button>' : ""}
         </div>
-        <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken zijn te wijzigen in de opties van de integratie.</p>
+        <p class="sub">Tarieven, accu, zonnevoorspelling, netblokken en piekuren zijn te wijzigen in de opties van de integratie.</p>
       </section>`;
   }
 }
@@ -1302,6 +1346,7 @@ const CSS = `
   :host {
     --lp-zon: #f2b705;
     --lp-net: #4a90e2;
+    --lp-piek: #9e9e9e;
     --lp-groen: var(--success-color, #2fb46e);
     --lp-doel: #f57c00;
     --lp-rand: var(--divider-color, rgba(127,127,127,.25));
@@ -1482,6 +1527,14 @@ const CSS = `
   .as-l { text-anchor: end; }
   .as-m { text-anchor: middle; }
   .band-net { fill: var(--lp-net); opacity: .28; }
+  .band-piek { fill: var(--lp-piek); opacity: .18; }
+  .chipknop {
+    font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--divider-color, rgba(127,127,127,.3)); background: none; color: var(--secondary-text-color);
+  }
+  .chipknop.aan { border-color: var(--lp-net); color: var(--lp-net); background: color-mix(in srgb, var(--lp-net) 12%, transparent); }
+  .lijst li .chipknop { margin-left: auto; margin-right: 8px; }
+  .vinkje { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .zon-totaal { fill: var(--lp-zon); opacity: .25; }
   .zon-auto { fill: var(--lp-zon); opacity: .8; }
   .soc-lijn { fill: none; stroke: var(--primary-text-color); stroke-width: 2.5; stroke-linejoin: round; }
