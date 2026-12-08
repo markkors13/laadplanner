@@ -1,21 +1,21 @@
 """Piekuren op het net: blokken waarin de auto liever niet van het net laadt.
 
 Pure Python zonder Home Assistant. Een blok is een (start, einde)-paar van
-timezone-aware tijden; intern rekent alles in UTC. De blokken komen uit een
-schedule-helper (`schedule.get_schedule`) en worden per datum omgerekend,
-zodat een zomertijdwissel klopt.
+timezone-aware tijden; intern rekent alles in UTC. De piekuren stel je in
+het paneel in als terugkerende blokken (weekdagen, van, tot); die worden per
+datum omgerekend, zodat een zomertijdwissel klopt.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 
+from .doelen import dagen_label
+
 type Blok = tuple[datetime, datetime]
-
-WEEKDAGEN = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-
 
 def _utc(moment: datetime) -> datetime:
     if moment.tzinfo is None or moment.utcoffset() is None:
@@ -79,48 +79,67 @@ def start_voor(eind: datetime, duur: timedelta, blokken: Sequence[Blok]) -> date
     return cursor - rest
 
 
-def _klok(waarde: Any) -> time | None:
-    """Tijd uit het schema: `time`, of tekst als "16:00:00" of "24:00:00"."""
-    if isinstance(waarde, time):
-        return waarde
-    if isinstance(waarde, str):
-        if waarde.startswith("24:"):
-            return time.max
+@dataclass(frozen=True, slots=True)
+class PiekInstelling:
+    """Terugkerend piekblok: op deze weekdagen (0 = maandag) van `van` tot `tot`.
+
+    Een `tot` op of vóór `van` loopt door tot de volgende dag (22:00–06:00).
+    """
+
+    id: str
+    dagen: frozenset[int]
+    van: time
+    tot: time
+
+    @property
+    def label(self) -> str:
+        return dagen_label(self.dagen)
+
+    def naar_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "dagen": sorted(self.dagen),
+            "van": self.van.strftime("%H:%M"),
+            "tot": self.tot.strftime("%H:%M"),
+        }
+
+    @classmethod
+    def van_dict(cls, data: Mapping[str, Any]) -> PiekInstelling | None:
         try:
-            return time.fromisoformat(waarde)
-        except ValueError:
+            dagen = frozenset(int(dag) for dag in data["dagen"])
+            if not dagen or not dagen <= set(range(7)):
+                return None
+            van = time.fromisoformat(data["van"])
+            tot = time.fromisoformat(data["tot"])
+            if van == tot:
+                return None
+            return cls(id=str(data["id"]), dagen=dagen, van=van, tot=tot)
+        except (KeyError, TypeError, ValueError):
             return None
-    return None
 
 
-def _moment(datum: date, klok: time, tijdzone: tzinfo) -> datetime:
-    if klok == time.max:
-        return datetime.combine(datum + timedelta(days=1), time(0), tzinfo=tijdzone)
-    return datetime.combine(datum, klok, tzinfo=tijdzone)
+# Zoals netbeheerders vragen: elke dag 16:00–21:00 zo min mogelijk stroom.
+STANDAARD_PIEKUREN = (
+    PiekInstelling("avond", frozenset(range(7)), time(16, 0), time(21, 0)),
+)
 
 
-def blokken_uit_schema(
-    schema: Mapping[str, Any],
+def blokken_uit_instellingen(
+    instellingen: Sequence[PiekInstelling],
     nu: datetime,
     tijdzone: tzinfo,
     dagen: int = 9,
 ) -> tuple[Blok, ...]:
-    """Piekblokken vanaf gisteren tot `dagen` vooruit uit een weekschema.
-
-    `schema` is het antwoord van `schedule.get_schedule` voor één entiteit:
-    {"monday": [{"from": "16:00:00", "to": "21:00:00"}], ...}.
-    """
+    """Piekblokken vanaf gisteren tot `dagen` vooruit."""
     vandaag = nu.astimezone(tijdzone).date()
     blokken: list[Blok] = []
     for verschuiving in range(-1, dagen):
         datum = vandaag + timedelta(days=verschuiving)
-        for item in schema.get(WEEKDAGEN[datum.weekday()]) or []:
-            van = _klok(item.get("from"))
-            tot = _klok(item.get("to"))
-            if van is None or tot is None:
+        for instelling in instellingen:
+            if datum.weekday() not in instelling.dagen:
                 continue
-            start = _moment(datum, van, tijdzone)
-            einde = _moment(datum, tot, tijdzone)
-            if einde > start:
-                blokken.append((start, einde))
+            start = datetime.combine(datum, instelling.van, tzinfo=tijdzone)
+            einddatum = datum if instelling.tot > instelling.van else datum + timedelta(days=1)
+            einde = datetime.combine(einddatum, instelling.tot, tzinfo=tijdzone)
+            blokken.append((start, einde))
     return samenvoegen(blokken)

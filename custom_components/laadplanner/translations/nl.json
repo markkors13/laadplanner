@@ -54,11 +54,7 @@
           "netblok": "Netblokken (schedule-helper)",
           "max_stroom": "Maximale laadstroom per fase",
           "hysterese_min": "Minimale duur van een strategie",
-          "interval_s": "Update-interval",
-          "piek": "Piekuren van het net (schedule-helper)"
-        },
-        "data_description": {
-          "piek": "In deze uren laadt de auto niet van het net, tenzij een doel anders niet gehaald wordt. Laden op zon mag wel. Leeg = geen piekuren."
+          "interval_s": "Update-interval"
         }
       },
       "tarief": {

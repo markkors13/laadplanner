@@ -54,11 +54,7 @@
           "netblok": "Grid blocks (schedule helper)",
           "max_stroom": "Maximum charging current per phase",
           "hysterese_min": "Minimum duration of a strategy",
-          "interval_s": "Update interval",
-          "piek": "Grid peak hours (schedule helper)"
-        },
-        "data_description": {
-          "piek": "During these hours the car does not charge from the grid unless a goal would otherwise be missed. Solar charging is allowed. Empty = no peak hours."
+          "interval_s": "Update interval"
         }
       },
       "tarief": {

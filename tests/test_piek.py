@@ -17,7 +17,9 @@ from custom_components.laadplanner.doelen import (
     volgend_vertrek,
 )
 from custom_components.laadplanner.piek import (
-    blokken_uit_schema,
+    STANDAARD_PIEKUREN,
+    PiekInstelling,
+    blokken_uit_instellingen,
     piek_einde,
     samenvoegen,
     start_voor,
@@ -104,25 +106,40 @@ def test_start_voor_slaat_piek_over() -> None:
     assert start_voor(ams(5, 18), timedelta(hours=1), een) == ams(5, 15)
 
 
-def test_schema_naar_blokken_met_24_uur_en_tijdobjecten() -> None:
-    schema = {
-        "monday": [{"from": "22:00:00", "to": "24:00:00"}],
-        "tuesday": [{"from": time(0), "to": time(1)}, {"from": "16:00:00", "to": "21:00:00"}],
-    }
-    blokken = blokken_uit_schema(schema, ams(4, 12), AMS, dagen=2)  # ma 4 jan
-    assert blokken == (
-        (ams(4, 22).astimezone(UTC), ams(5, 1).astimezone(UTC)),
-        (ams(5, 16).astimezone(UTC), ams(5, 21).astimezone(UTC)),
+def test_instellingen_naar_blokken() -> None:
+    werkdagen = PiekInstelling("ochtend", frozenset(range(5)), time(7), time(9))
+    blokken = blokken_uit_instellingen([*STANDAARD_PIEKUREN, werkdagen], ams(4, 12), AMS, dagen=2)
+    # Zo 3 jan (gisteren) alleen de avond; ma 4 en di 5 ook de ochtend.
+    assert blokken == tuple(
+        (start.astimezone(UTC), einde.astimezone(UTC))
+        for start, einde in [
+            piek(3), (ams(4, 7), ams(4, 9)), piek(4), (ams(5, 7), ams(5, 9)), piek(5),
+        ]
     )
 
 
-def test_schema_zomertijd() -> None:
+def test_blok_over_middernacht() -> None:
+    nacht = PiekInstelling("nacht", frozenset({0}), time(22), time(6))
+    blokken = blokken_uit_instellingen([nacht], ams(4, 12), AMS, dagen=1)
+    assert blokken == ((ams(4, 22).astimezone(UTC), ams(5, 6).astimezone(UTC)),)
+
+
+def test_blok_zomertijd() -> None:
     # Zondag 28 maart 2027: om 02:00 gaat de klok naar 03:00.
-    schema = {"sunday": [{"from": "01:00:00", "to": "04:00:00"}]}
-    blokken = blokken_uit_schema(schema, ams(27, 12, maand=3), AMS, dagen=3)
+    blok = PiekInstelling("x", frozenset({6}), time(1), time(4))
+    blokken = blokken_uit_instellingen([blok], ams(27, 12, maand=3), AMS, dagen=3)
     assert len(blokken) == 1
     start, einde = blokken[0]
     assert einde - start == timedelta(hours=2)
+
+
+def test_piekinstelling_bewaren() -> None:
+    blok = PiekInstelling("a", frozenset({0, 2}), time(7), time(9))
+    assert blok.label == "ma, wo"
+    assert PiekInstelling.van_dict(blok.naar_dict()) == blok
+    assert PiekInstelling.van_dict({"id": "b", "dagen": [], "van": "07:00", "tot": "09:00"}) is None
+    assert PiekInstelling.van_dict({"id": "b", "dagen": [1], "van": "07:00", "tot": "07:00"}) is None
+    assert PiekInstelling.van_dict({"id": "b", "dagen": [9], "van": "07:00", "tot": "09:00"}) is None
 
 
 # -- planner: laatste start -------------------------------------------------

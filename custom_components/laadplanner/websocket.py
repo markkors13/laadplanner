@@ -20,6 +20,7 @@ from .const import (
 )
 from .coordinator import LaadplannerCoordinator
 from .doelen import TerugkerendDoel
+from .piek import PiekInstelling
 from .sessie import naar_csv, per_maand, tarief_op
 from .verloop import bereken_verloop, zon_overschot
 
@@ -46,6 +47,7 @@ def async_registreer(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_csv)
     websocket_api.async_register_command(hass, ws_eenmalig_verwijderen)
     websocket_api.async_register_command(hass, ws_eenmalig_voorverwarmen)
+    websocket_api.async_register_command(hass, ws_piekuren_bewaren)
     websocket_api.async_register_command(hass, ws_terugkerend_bewaren)
     websocket_api.async_register_command(hass, ws_terugkerend_verwijderen)
     websocket_api.async_register_command(hass, ws_meldingen)
@@ -152,7 +154,12 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "effectief_doel": plan_.effectief_doel,
         },
         "zon_actief": zon_actief,
-        "piek_entiteit": coordinator.piek_entiteit,
+        "piekuren": {
+            "aan": coordinator.piek_aan,
+            "blokken": [
+                {**blok.naar_dict(), "label": blok.label} for blok in coordinator.piekuren
+            ],
+        },
         "piek": [
             {"van": _iso(start.astimezone(tijdzone)), "tot": _iso(einde.astimezone(tijdzone))}
             for start, einde in coordinator.piek_blokken
@@ -360,3 +367,44 @@ async def ws_melding_bewaren(
         return
     await coordinator.async_bewaar_melding(msg["dienst"], msg["aan"], msg["soorten"])
     connection.send_result(msg["id"], await coordinator.async_meldingen())
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/piekuren_bewaren",
+        vol.Required("aan"): bool,
+        vol.Required("blokken"): [
+            {
+                vol.Optional("id"): str,
+                vol.Required("dagen"): vol.All(
+                    [vol.All(vol.Coerce(int), vol.Range(min=0, max=6))], vol.Length(min=1)
+                ),
+                vol.Required("van"): _tijd,
+                vol.Required("tot"): _tijd,
+            }
+        ],
+    }
+)
+@websocket_api.async_response
+async def ws_piekuren_bewaren(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Piekuren aan/uit en alle blokken in één keer (de volledige lijst)."""
+    if (coordinator := _coordinator(hass)) is None:
+        _niet_geladen(connection, msg["id"])
+        return
+    blokken = []
+    for item in msg["blokken"]:
+        if item["van"] == item["tot"]:
+            connection.send_error(msg["id"], "ongeldig", "Begin en einde van een piekblok zijn gelijk")
+            return
+        blokken.append(
+            PiekInstelling(
+                id=item.get("id") or uuid.uuid4().hex[:8],
+                dagen=frozenset(item["dagen"]),
+                van=item["van"],
+                tot=item["tot"],
+            )
+        )
+    await coordinator.async_bewaar_piekuren(msg["aan"], blokken)
+    connection.send_result(msg["id"], {"aantal": len(blokken)})
