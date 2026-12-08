@@ -23,7 +23,6 @@ const E = {
   lopend: "sensor.laadplanner_lopende_sessie",
   laatste: "sensor.laadplanner_laatste_sessie",
   voorverwarmen: "number.laadplanner_voorverwarmen",
-  voorverwarmStroom: "number.laadplanner_voorverwarm_stroom",
 };
 const PERIODE = (soort, periode) => `sensor.laadplanner_${soort}_${periode}`;
 const DAGEN = ["ma", "di", "wo", "do", "vr", "za", "zo"];
@@ -1399,7 +1398,6 @@ class LaadplannerPanel extends HTMLElement {
       </section>`;
     }).join("");
     const voorverwarmen = getal(this._waarde(E.voorverwarmen)) ?? 30;
-    const voorverwarmStroom = getal(this._waarde(E.voorverwarmStroom)) ?? 6;
     const boostDoel = getal(this._waarde(E.boostDoel)) ?? 80;
     const i = d?.instellingen || {};
     const t = d?.tarief;
@@ -1420,10 +1418,7 @@ class LaadplannerPanel extends HTMLElement {
         <label class="regel">Voorverwarmen vóór vertrek
           <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"><span class="eenheid">min</span></span>
         </label>
-        <label class="regel">Stroom tijdens voorverwarmen
-          <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="6" max="16" step="1" value="${voorverwarmStroom}" data-entiteit="${E.voorverwarmStroom}"><span class="eenheid">A</span></span>
-        </label>
-        <p class="sub">0 min = uit. In dit venster levert de laadpaal ${fmt(voorverwarmStroom)} A per fase (ongeveer ${fmt((voorverwarmStroom * 3 * 230) / 1000, 1)} kW op 3 fasen), zodat voorverwarmen niet uit de accu gaat. Per doel in of uit te schakelen.</p>
+        <p class="sub">0 min = uit. In dit venster levert de laadpaal stroom met een lager vermogen (6 A per fase, ongeveer 4,1 kW), alleen om de klimaatverwarming uit het net te halen in plaats van uit de accu. Per doel in of uit te schakelen.</p>
       </section>
       <section class="kaart">
         <label>Boost tot laadstand <output id="stand-boost">${fmt(boostDoel)}%</output>

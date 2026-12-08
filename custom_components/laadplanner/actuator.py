@@ -12,7 +12,13 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from .const import MAX_STROOM, MIN_STROOM, PEBLAR_MODUS_STANDAARD, PEBLAR_MODUS_ZON
+from .const import (
+    MAX_STROOM,
+    MIN_STROOM,
+    PEBLAR_MODUS_STANDAARD,
+    PEBLAR_MODUS_ZON,
+    VOORVERWARM_STROOM,
+)
 from .planner import Strategie
 
 # Getallen die minder dan dit verschillen gelden als gelijk.
@@ -82,15 +88,15 @@ def begrens_stroom(stroom_a: float) -> float:
 def gewenste_instellingen(
     strategie: Strategie,
     max_stroom_a: float,
-    voorverwarm_stroom_a: float | None = None,
+    voorverwarm_stroom_a: float = VOORVERWARM_STROOM,
 ) -> PeblarInstellingen | None:
     """Instellingen per strategie; None = niets aansturen.
 
-    Voorverwarmen laadt met de (lagere) voorverwarmstroom, nooit boven de
-    maximale stroom. Piek laadt alleen op zon, net als Zon.
+    Voorverwarmen laadt met de vaste, lagere voorverwarmstroom (alleen het
+    klimaat uit het net), nooit boven de maximale stroom. Piek laadt alleen op zon, net als Zon.
     """
     stroom = begrens_stroom(max_stroom_a)
-    if strategie is Strategie.VOORVERWARMEN and voorverwarm_stroom_a is not None:
+    if strategie is Strategie.VOORVERWARMEN:
         stroom = min(stroom, begrens_stroom(voorverwarm_stroom_a))
     if strategie in (Strategie.ZON, Strategie.PIEK):
         return PeblarInstellingen(

@@ -245,9 +245,9 @@ def test_voorverwarmen_mag_in_de_piek() -> None:
 
 
 def test_voorverwarmen_met_lage_stroom() -> None:
-    gewenst = gewenste_instellingen(Strategie.VOORVERWARMEN, 16, 6)
+    gewenst = gewenste_instellingen(Strategie.VOORVERWARMEN, 16)
     assert gewenst.modus == PEBLAR_MODUS_STANDAARD
-    assert gewenst.stroom_a == 6
+    assert gewenst.stroom_a == 6  # vast: ongeveer 4,1 kW op 3 fasen
     # Nooit boven de maximale stroom.
     assert gewenste_instellingen(Strategie.VOORVERWARMEN, 10, 16).stroom_a == 10
     # Doel blijft op de maximale stroom.

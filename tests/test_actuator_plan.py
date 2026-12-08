@@ -33,7 +33,7 @@ def test_nu_maximaal_instellingen_raken_net_doel_niet() -> None:
 
 
 @pytest.mark.parametrize(
-    "strategie", [Strategie.DOEL, Strategie.VOORVERWARMEN, Strategie.NETBLOK]
+    "strategie", [Strategie.DOEL, Strategie.NETBLOK]
 )
 def test_netstrategieen_laden_op_vol_vermogen(strategie: Strategie) -> None:
     assert gewenste_instellingen(strategie, 16) == gewenste_instellingen(

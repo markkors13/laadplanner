@@ -91,9 +91,6 @@
       },
       "boost_laadstand": {
         "name": "Boost target charge level"
-      },
-      "voorverwarm_stroom": {
-        "name": "Preconditioning current"
       }
     },
     "sensor": {

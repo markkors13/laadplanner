@@ -91,9 +91,6 @@
       },
       "boost_laadstand": {
         "name": "Boost tot laadstand"
-      },
-      "voorverwarm_stroom": {
-        "name": "Voorverwarmstroom"
       }
     },
     "sensor": {

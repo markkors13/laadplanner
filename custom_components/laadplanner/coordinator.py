@@ -98,8 +98,6 @@ from .const import (
     MIN_STROOM,
     STANDAARD_BOOST_LAADSTAND,
     STANDAARD_VOORVERWARMEN_MIN,
-    STANDAARD_VOORVERWARM_STROOM,
-    MAX_STROOM,
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
 )
@@ -228,7 +226,6 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
         self.terugkerend: list[TerugkerendDoel] = []
         self.voorverwarmen_min: int = STANDAARD_VOORVERWARMEN_MIN
-        self.voorverwarm_stroom: int = STANDAARD_VOORVERWARM_STROOM
         self.boost_laadstand: int = STANDAARD_BOOST_LAADSTAND
         self.eenmalig: list[EenmaligDoel] = []
         self.anker: Anker | None = None
@@ -271,9 +268,6 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self._bewaar()
         self.voorverwarmen_min = int(
             data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
-        )
-        self.voorverwarm_stroom = int(
-            data.get("voorverwarm_stroom", STANDAARD_VOORVERWARM_STROOM)
         )
         if isinstance(piek := data.get("piek"), dict):
             self.piek_aan = bool(piek.get("aan", True))
@@ -325,7 +319,6 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         return {
             "terugkerend": [doel.naar_dict() for doel in self.terugkerend],
             "voorverwarmen_min": self.voorverwarmen_min,
-            "voorverwarm_stroom": self.voorverwarm_stroom,
             "piek": {
                 "aan": self.piek_aan,
                 "blokken": [blok.naar_dict() for blok in self.piekuren],
@@ -586,11 +579,6 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         """Piekuren aan/uit en de blokken, zoals in het paneel ingesteld."""
         self.piek_aan = aan
         self.piekuren = piekuren
-        self._bewaar()
-        await self.async_refresh()
-
-    async def async_zet_voorverwarm_stroom(self, stroom: int) -> None:
-        self.voorverwarm_stroom = int(min(max(stroom, MIN_STROOM), MAX_STROOM))
         self._bewaar()
         await self.async_refresh()
 
@@ -1060,9 +1048,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
 
     async def _async_aansturen(self, strategie: Strategie) -> None:
-        gewenst = gewenste_instellingen(
-            strategie, self._max_stroom, self.voorverwarm_stroom
-        )
+        gewenst = gewenste_instellingen(strategie, self._max_stroom)
         if gewenst is None:
             return
         huidig = self._toestand()

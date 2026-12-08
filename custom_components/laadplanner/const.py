@@ -104,8 +104,9 @@ STANDAARD_HUISVERBRUIK_W = 400
 
 # Doelen (opgeslagen in de Store), standaard zoals in het prototype.
 STANDAARD_VOORVERWARMEN_MIN = 30
-# Stroom tijdens voorverwarmen (A); 6 A op 3 fasen is ongeveer 4,1 kW.
-STANDAARD_VOORVERWARM_STROOM = 6
+# Vaste stroom tijdens voorverwarmen (A): 6 A op 3 fasen is ongeveer 4,1 kW,
+# genoeg voor de klimaatregeling en lager dan het maximum.
+VOORVERWARM_STROOM = 6
 STANDAARD_BOOST_LAADSTAND = 80
 
 # Polestar-data ouder dan dit krijgt een veiligheidstoeslag, tenzij de auto

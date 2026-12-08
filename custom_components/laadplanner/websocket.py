@@ -203,7 +203,6 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "rendement_geleerd": coordinator.rendement_geleerd is not None,
             "marge_min": round(config.marge.total_seconds() / 60),
             "huisverbruik_w": round(config.huisverbruik_kw * 1000),
-            "voorverwarm_stroom": coordinator.voorverwarm_stroom,
         },
     }
 

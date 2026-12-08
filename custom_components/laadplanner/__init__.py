@@ -197,6 +197,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) 
 
 def _verwijder_oude_doel_entiteiten(hass: HomeAssistant, entry: LaadplannerConfigEntry) -> None:
     register = er.async_get(hass)
+    # Voorverwarmstroom is niet meer instelbaar (vast 6 A).
+    if entity_id := register.async_get_entity_id(
+        "number", DOMAIN, f"{entry.entry_id}_voorverwarm_stroom"
+    ):
+        _LOGGER.info("Vervallen entiteit %s verwijderd", entity_id)
+        register.async_remove(entity_id)
     for sleutel in OUDE_DOEL_SLEUTELS:
         for domein in ("switch", "number", "time"):
             entity_id = register.async_get_entity_id(domein, DOMAIN, f"{entry.entry_id}_{sleutel}")
