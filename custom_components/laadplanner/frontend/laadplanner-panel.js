@@ -1416,9 +1416,9 @@ class LaadplannerPanel extends HTMLElement {
       <button class="knop" data-actie="doel-toevoegen" ${this._bezig.has("doel-nieuw") ? "disabled" : ""}>Terugkerend doel toevoegen</button>
       <section class="kaart">
         <label class="regel">Voorverwarmen vóór vertrek
-          <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="0" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"><span class="eenheid">min</span></span>
+          <span class="invoer-eenheid"><input type="number" inputmode="numeric" min="5" max="120" step="5" value="${voorverwarmen}" data-entiteit="${E.voorverwarmen}"><span class="eenheid">min</span></span>
         </label>
-        <p class="sub">0 min = uit. In dit venster levert de laadpaal stroom met een lager vermogen (6 A per fase, ongeveer 4,1 kW), alleen om de klimaatverwarming uit het net te halen in plaats van uit de accu. Per doel in of uit te schakelen.</p>
+        <p class="sub">In dit venster levert de laadpaal stroom met een lager vermogen (6 A per fase, ongeveer 4,1 kW), alleen om de klimaatverwarming uit het net te halen in plaats van uit de accu. Of een doel voorverwarmt, stel je per doel in.</p>
       </section>
       <section class="kaart">
         <label>Boost tot laadstand <output id="stand-boost">${fmt(boostDoel)}%</output>

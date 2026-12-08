@@ -26,13 +26,13 @@ async def async_setup_entry(
 
 
 class Voorverwarmen(LaadplannerEntity, NumberEntity):
-    """Venster vóór vertrek waarin de laadpaal stroom levert. 0 = uit."""
+    """Venster vóór vertrek waarin de laadpaal stroom levert (aan/uit per doel)."""
 
     _domein = "number"
 
     _attr_entity_category = EntityCategory.CONFIG
     _attr_icon = "mdi:car-defrost-front"
-    _attr_native_min_value = 0
+    _attr_native_min_value = 5
     _attr_native_max_value = 120
     _attr_native_step = 5
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES

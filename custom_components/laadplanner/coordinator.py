@@ -266,8 +266,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.terugkerend = migreer_oude_doelen(data["doelen"])
             _LOGGER.info("Doelen voor werkdagen en weekend omgezet naar terugkerende doelen")
             self._bewaar()
+        # Minimaal 5 min; uitzetten gaat per doel (oude waarde 0 = standaard).
         self.voorverwarmen_min = int(
-            data.get("voorverwarmen_min", STANDAARD_VOORVERWARMEN_MIN)
+            data.get("voorverwarmen_min") or STANDAARD_VOORVERWARMEN_MIN
         )
         if isinstance(piek := data.get("piek"), dict):
             self.piek_aan = bool(piek.get("aan", True))
