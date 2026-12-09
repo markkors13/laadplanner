@@ -5,6 +5,7 @@ de auto onder zijn laadlimiet zit (ook boven het doel), vanaf de laatste
 starttijd aangevuld van het net tot precies het doel, en nooit boven de
 laadlimiet van de auto. In piekuren pauzeert het netladen, behalve als de
 tijd buiten de piek tot de deadline niet meer genoeg is (zoals de planner).
+Met dynamische prijzen laadt het net ook al in de gekozen goedkope blokken.
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ def bereken_verloop(
     stap: timedelta = timedelta(minutes=15),
     piek: Sequence[Blok] = (),
     deadline: datetime | None = None,
+    netblokken: Sequence[Blok] = (),
 ) -> list[Punt]:
     """Punten van `nu` tot en met `tot`, ervan uitgaand dat de auto aangesloten blijft."""
     tijd = nu.astimezone(UTC)
@@ -96,7 +98,7 @@ def bereken_verloop(
             if (
                 start_net is not None
                 and doel is not None
-                and tijd >= start_net
+                and (tijd >= start_net or piek_einde(tijd, netblokken) is not None)
                 and soc < doel
                 and _net_toegestaan(
                     tijd, soc, doel, piek, deadline,

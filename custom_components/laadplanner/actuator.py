@@ -37,6 +37,7 @@ NETLADEN: frozenset[Strategie] = frozenset(
         Strategie.DOEL,
         Strategie.VOORVERWARMEN,
         Strategie.NETBLOK,
+        Strategie.GOEDKOOP,
     }
 )
 

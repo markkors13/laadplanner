@@ -47,6 +47,10 @@ from .const import (
     CONF_PV_VERMOGEN,
     CONF_TARIEVEN,
     CONF_HUISVERBRUIK_W,
+    CONF_DYNAMISCH_TOT,
+    CONF_KOSTEN_PRIJS_ENTITEIT,
+    CONF_PRIJS_ENTITEIT,
+    CONF_PRIJZEN_ACTIEF,
     CONF_SOLCAST_ACTIEF,
     CONF_SOLCAST_ENTITEITEN,
     CONF_SOLCAST_SCHATTING,
@@ -65,6 +69,9 @@ from .const import (
     STANDAARD_RENDEMENT_PCT,
     STANDAARD_HUISVERBRUIK_W,
     STANDAARD_SOLCAST_ENTITEITEN,
+    STANDAARD_DYNAMISCH_TOT,
+    STANDAARD_KOSTEN_PRIJS_ENTITEIT,
+    STANDAARD_PRIJS_ENTITEIT,
     STANDAARD_SOLCAST_SCHATTING,
 )
 from .sessie import STANDAARD_TARIEVEN, Tarief, tarief_op
@@ -265,6 +272,26 @@ ZON_SLEUTELS = {
 }
 
 
+PRIJZEN_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_PRIJZEN_ACTIEF, default=True): selector.BooleanSelector(),
+        vol.Required(CONF_DYNAMISCH_TOT, default=STANDAARD_DYNAMISCH_TOT): selector.DateSelector(),
+        vol.Required(
+            CONF_PRIJS_ENTITEIT, default=STANDAARD_PRIJS_ENTITEIT
+        ): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+        vol.Required(
+            CONF_KOSTEN_PRIJS_ENTITEIT, default=STANDAARD_KOSTEN_PRIJS_ENTITEIT
+        ): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+    }
+)
+PRIJS_SLEUTELS = {
+    CONF_PRIJZEN_ACTIEF,
+    CONF_DYNAMISCH_TOT,
+    CONF_PRIJS_ENTITEIT,
+    CONF_KOSTEN_PRIJS_ENTITEIT,
+}
+
+
 def _tarieven(opties: dict[str, Any]) -> list[Tarief]:
     tarieven = [
         tarief
@@ -280,7 +307,7 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["instellingen", "zon", "tarief"])
+        return self.async_show_menu(step_id="init", menu_options=["instellingen", "zon", "prijzen", "tarief"])
 
     async def async_step_instellingen(
         self, user_input: dict[str, Any] | None = None
@@ -289,7 +316,9 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
             opties: dict[str, Any] = {
                 sleutel: waarde
                 for sleutel, waarde in self.config_entry.options.items()
-                if sleutel == CONF_TARIEVEN or sleutel in ZON_SLEUTELS
+                if sleutel == CONF_TARIEVEN
+                or sleutel in ZON_SLEUTELS
+                or sleutel in PRIJS_SLEUTELS
             }
             for sleutel, waarde in user_input.items():
                 if sleutel == CONF_NETBLOK:
@@ -335,6 +364,28 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="zon",
             data_schema=self.add_suggested_values_to_schema(ZON_SCHEMA, huidig),
+        )
+
+    async def async_step_prijzen(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Dynamische prijzen: aan/uit en de prijssensor."""
+        if user_input is not None:
+            opties = dict(self.config_entry.options)
+            opties.update(
+                {
+                    CONF_PRIJZEN_ACTIEF: bool(user_input[CONF_PRIJZEN_ACTIEF]),
+                    CONF_DYNAMISCH_TOT: str(user_input[CONF_DYNAMISCH_TOT]),
+                    CONF_PRIJS_ENTITEIT: user_input[CONF_PRIJS_ENTITEIT],
+                    CONF_KOSTEN_PRIJS_ENTITEIT: user_input[CONF_KOSTEN_PRIJS_ENTITEIT],
+                }
+            )
+            return self.async_create_entry(data=opties)
+
+        huidig = {k: v for k, v in self.config_entry.options.items() if k in PRIJS_SLEUTELS}
+        return self.async_show_form(
+            step_id="prijzen",
+            data_schema=self.add_suggested_values_to_schema(PRIJZEN_SCHEMA, huidig),
         )
 
     async def async_step_tarief(

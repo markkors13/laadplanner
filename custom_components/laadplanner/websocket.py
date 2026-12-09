@@ -101,6 +101,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
                 limiet=max(limiet, 1.0),
                 piek=coordinator.piek_blokken,
                 deadline=None if vertrek is None else vertrek.tijd - config.marge,
+                netblokken=(plan_.goedkope_blokken or ()) if plan_ is not None else (),
             )
         ]
     zon = [
@@ -148,6 +149,8 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
         else {
             "benodigde_energie_kwh": plan_.benodigde_energie_kwh,
             "laatste_start": _iso(plan_.laatste_start),
+            "netladen_vanaf": _iso(plan_.netladen_vanaf(nu)),
+            "goedkoop": plan_.goedkope_blokken is not None,
             "verwachte_laadstand": plan_.verwachte_laadstand,
             "haalbaar": plan_.haalbaar,
             "zon_energie_kwh": plan_.zon_energie_kwh,
@@ -164,6 +167,11 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             {"van": _iso(start.astimezone(tijdzone)), "tot": _iso(einde.astimezone(tijdzone))}
             for start, einde in coordinator.piek_blokken
             if einde > nu and start < tot
+        ],
+        "prijzen": [
+            {"van": _iso(p.start.astimezone(tijdzone)), "prijs": p.prijs}
+            for p in coordinator.prijzen
+            if p.einde > nu and p.start < tot
         ],
         "afwijking": None if data is None else data.afwijking,
         "zon": zon,
@@ -195,6 +203,9 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
         "tarief": {
             **tarief.naar_dict(),
             "zon_netto": round(tarief.zon_netto, 5),
+            "dynamisch": coordinator.dynamisch,
+            "dynamisch_tot": _iso(coordinator.dynamisch_einde),
+            "actueel": coordinator.actuele_prijs(),
         },
         "instellingen": {
             "capaciteit_kwh": config.capaciteit_kwh,

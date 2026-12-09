@@ -37,6 +37,7 @@ const STRATEGIEEN = {
   doel: ["Doel", "var(--lp-net)"],
   voorverwarmen: ["Voorverwarmen", "var(--lp-net)"],
   netblok: ["Netblok", "var(--lp-net)"],
+  goedkoop: ["Goedkoopste uren", "var(--lp-net)"],
   piek: ["Piekuren", "var(--lp-piek)"],
   zon: ["Zon", "var(--lp-zon)"],
   onbekend: ["Onbekend", "var(--secondary-text-color)"],
@@ -935,7 +936,13 @@ class LaadplannerPanel extends HTMLElement {
     const cijfers = p
       ? `<section class="raster">
           ${this._tegel("Nog nodig", `${fmt(p.benodigde_energie_kwh, 1)} kWh`, "aan de netzijde")}
-          ${this._tegel("Netladen vanaf", p.laatste_start ? this._tijd(p.laatste_start) : "niet nodig", p.laatste_start ? this._tijd(p.laatste_start, { weekday: "short", day: "numeric", month: "short" }) : "")}
+          ${(() => {
+            const vanaf = p.netladen_vanaf ?? p.laatste_start;
+            const sub = vanaf
+              ? `${this._tijd(vanaf, { weekday: "short", day: "numeric", month: "short" })}${p.goedkoop ? " · goedkoopste uren" : ""}`
+              : "";
+            return this._tegel("Netladen vanaf", vanaf ? this._tijd(vanaf) : "niet nodig", sub);
+          })()}
           ${this._tegel("Verwacht bij vertrek", `${fmt(p.verwachte_laadstand)}%`, p.haalbaar ? '<span class="chip goed">haalbaar</span>' : '<span class="chip waarschuwing">niet haalbaar</span>')}
           ${this._tegel("Zon vóór netladen", d.zon_actief ? `${fmt(zonVerwacht ?? p.zon_energie_kwh, 1)} kWh` : "uit", d.zon_actief ? "volgens Solcast" : "zonnevoorspelling staat uit", "var(--lp-zon)")}
         </section>`
@@ -958,6 +965,7 @@ class LaadplannerPanel extends HTMLElement {
           <span><i style="background:var(--lp-net)"></i>netladen</span>
           ${d.piek?.length ? '<span><i style="background:var(--lp-piek);opacity:.5"></i>piekuren</span>' : ""}
           <span><i class="lijn"></i>laadstand</span>
+          ${d.prijzen?.length ? '<span><i class="lijn prijs"></i>stroomprijs</span>' : ""}
         </div>
         ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Inschakelen via de opties.</p>'}
       </section>`;
@@ -1032,6 +1040,31 @@ class LaadplannerPanel extends HTMLElement {
       }
     }
 
+    // Stroomprijs: trappenlijn tussen de laagste en hoogste prijs in beeld.
+    const prijzen = d.prijzen || [];
+    const prijsOp = (t) => {
+      for (let i = 0; i < prijzen.length; i++) {
+        const van = Date.parse(prijzen[i].van);
+        const tot = i + 1 < prijzen.length ? Date.parse(prijzen[i + 1].van) : van + 3_600_000;
+        if (van <= t && t < tot) return prijzen[i].prijs;
+      }
+      return null;
+    };
+    if (prijzen.length) {
+      const laag = Math.min(...prijzen.map((q) => q.prijs));
+      const hoog = Math.max(...prijzen.map((q) => q.prijs));
+      const yP = (v) => m.t + 8 + (1 - (hoog > laag ? (v - laag) / (hoog - laag) : 0.5)) * (H - m.t - m.b - 16);
+      let pad = "";
+      prijzen.forEach((q, i) => {
+        const a = binnen(x(q.van));
+        const volgende = i + 1 < prijzen.length ? Date.parse(prijzen[i + 1].van) : Date.parse(q.van) + 3_600_000;
+        const b = binnen(xt(volgende));
+        if (b <= a) return;
+        pad += `${pad ? "L" : "M"}${a.toFixed(1)},${yP(q.prijs).toFixed(1)}H${b.toFixed(1)}`;
+      });
+      if (pad) delen.push(`<path d="${pad}" class="prijs-lijn"/>`);
+    }
+
     // Laadstand.
     const lijn = punten.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${ySoc(p.soc).toFixed(1)}`).join("");
     delen.push(`<path d="${lijn}" class="soc-lijn"/>`);
@@ -1072,6 +1105,8 @@ class LaadplannerPanel extends HTMLElement {
       if ((d.piek || []).some((blok) => Date.parse(blok.van) <= t && t < Date.parse(blok.tot))) {
         regels.push(`<div class="waarde"><i style="background:var(--lp-piek)"></i>piekuren<b>geen netladen</b></div>`);
       }
+      const prijs = prijsOp(t);
+      if (prijs !== null) regels.push(`<div class="waarde"><i style="background:var(--lp-prijs)"></i>stroomprijs<b>€ ${fmt(prijs, 3)}</b></div>`);
       if (a.net > 0 && t < tb) regels.push(`<div class="waarde"><i style="background:var(--lp-net)"></i>netladen<b>${fmt(a.net, 1)} kW</b></div>`);
       if (z && z.pv > 0) {
         regels.push(`<div class="waarde"><i style="background:var(--lp-zon)"></i>zon voor de auto<b>${fmt(z.auto, 1)} kW</b></div>`);
@@ -1439,9 +1474,15 @@ class LaadplannerPanel extends HTMLElement {
           <dt>Laadrendement</dt><dd>${fmt(rendement?.state, 1)}% <span class="sub">${rendement?.attributes?.bron === "geleerd" ? `geleerd uit ${fmt(rendement.attributes.metingen)} meting(en)` : "ingesteld"}</span></dd>
           <dt>Marge vóór vertrek</dt><dd>${fmt(i.marge_min)} min</dd>
           <dt>Zonnevoorspelling</dt><dd>${d?.zon_actief ? `aan, huisverbruik ${fmt(i.huisverbruik_w)} W` : "uit"}</dd>
-          <dt>Stroom van het net</dt><dd>${t ? `€ ${fmt(t.net, 5)}/kWh` : "–"}</dd>
-          <dt>Zon in de auto</dt><dd>${t ? `€ ${fmt(t.zon_netto, 5)}/kWh` : "–"}</dd>
-          <dt>Tarief geldig sinds</dt><dd>${t ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>
+          <dt>Stroom van het net</dt><dd>${
+            !t ? "–"
+            : t.dynamisch ? `dynamisch, nu ${t.actueel !== null && t.actueel !== undefined ? `€ ${fmt(t.actueel, 5)}/kWh` : "onbekend"} <span class="sub">(anders € ${fmt(t.net, 5)})</span>`
+            : `€ ${fmt(t.net, 5)}/kWh`
+          }</dd>
+          <dt>Zon in de auto</dt><dd>${!t ? "–" : t.dynamisch ? "actuele uurprijs (salderen)" : `€ ${fmt(t.zon_netto, 5)}/kWh`}</dd>
+          ${t?.dynamisch && t.dynamisch_tot
+            ? `<dt>Dynamisch tot</dt><dd>${this._tijd(t.dynamisch_tot, { day: "numeric", month: "long", year: "numeric" })} <span class="sub">daarna € ${fmt(t.net, 5)} net, € ${fmt(t.zon_netto, 5)} zon</span></dd>`
+            : `<dt>Tarief geldig sinds</dt><dd>${t ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>`}
         </dl>
         <div class="knoppen">
           ${this._hass?.user?.is_admin ? '<button class="knop" data-actie="opties">Opties wijzigen</button>' : ""}
@@ -1457,6 +1498,7 @@ const CSS = `
     --lp-zon: #f2b705;
     --lp-net: #4a90e2;
     --lp-piek: #9e9e9e;
+    --lp-prijs: #8e6bbf;
     --lp-groen: var(--success-color, #2fb46e);
     --lp-doel: #f57c00;
     --lp-rand: var(--divider-color, rgba(127,127,127,.25));
@@ -1646,6 +1688,8 @@ const CSS = `
   .lijst li .chipknop { margin-left: auto; margin-right: 8px; }
   .zon-totaal { fill: var(--lp-zon); opacity: .25; }
   .zon-auto { fill: var(--lp-zon); opacity: .8; }
+  .prijs-lijn { fill: none; stroke: var(--lp-prijs); stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .legenda i.lijn.prijs { background: none; border-top: 2px dashed var(--lp-prijs); }
   .soc-lijn { fill: none; stroke: var(--primary-text-color); stroke-width: 2.5; stroke-linejoin: round; }
   .limiet { stroke: var(--secondary-text-color); stroke-dasharray: 4 4; }
   .vertrek { stroke: var(--lp-groen); stroke-width: 2; stroke-dasharray: 2 3; }

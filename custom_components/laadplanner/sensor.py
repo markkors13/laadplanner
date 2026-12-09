@@ -16,6 +16,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator, LaadplannerData
 from .entity import LaadplannerEntity
@@ -95,7 +96,7 @@ def _rendement_attributen(data: LaadplannerData) -> dict[str, Any]:
 
 def _netladen_vanaf(data: LaadplannerData) -> datetime | None:
     plan_ = data.beslissing.doelplan
-    return None if plan_ is None else plan_.laatste_start
+    return None if plan_ is None else plan_.netladen_vanaf(dt_util.utcnow())
 
 
 def _sessie_attributen(record: Sessierecord | None) -> dict[str, Any]:
@@ -338,6 +339,6 @@ class LopendeSessieSensor(LaadplannerSensor):
             "start", "einde", "kwh_zon", "kwh_net", "kosten_eur", "tarief_net", "tarief_zon",
             "laadstand_begin", "laadstand_eind", "eind_verouderd", "ere_eur", "peblar_kwh",
             "splitsing_onvolledig", "kwh_totaal", "pct_zon", "bijgeladen_pct", "besparing_eur",
-            "afwijking_pct", "controle_afwijking",
+            "afwijking_pct", "controle_afwijking", "dynamisch_pct",
         }
     )

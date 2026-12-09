@@ -2,6 +2,11 @@
 
 Pure Python zonder Home Assistant. Een sessie loopt van aansluiten tot
 loskoppelen en wordt bij het einde één record.
+
+Met een dynamisch tarief (met salderen) krijgt elk interval de actuele
+stroomprijs mee; netstroom én zonnestroom kosten dan wat een kWh op dat moment
+kostte (zon in de auto is gemiste saldering). Intervallen zonder bekende prijs
+vallen terug op het vaste tarief van de startdag.
 """
 
 from __future__ import annotations
@@ -120,6 +125,8 @@ class Meting:
     tijd: datetime
     zon_w: float
     net_w: float
+    # Actuele stroomprijs (€/kWh) op dit moment; None = vast tarief.
+    prijs: float | None = None
 
 
 @dataclass(slots=True)
@@ -137,6 +144,12 @@ class ActieveSessie:
     ere_gereset: bool = False
     ere_eur: float | None = None
     laatst_geladen_op: datetime | None = None
+    # Dynamisch tarief: kWh met een bekende prijs en wat die kostten.
+    kwh_net_geprijsd: float = 0.0
+    kosten_net_eur: float = 0.0
+    # Zelfde, voor alles (zon + net): wat het van het net gekost had.
+    kwh_geprijsd: float = 0.0
+    kosten_alles_net_eur: float = 0.0
 
     @property
     def kwh_totaal(self) -> float:
@@ -157,9 +170,12 @@ class ActieveSessie:
         teller_kwh: float | None,
         ere_eur: float | None,
         pv_w: float | None = None,
+        prijs: float | None = None,
     ) -> tuple[float, float]:
         """Integreer sinds de vorige meting (links-Riemann) en sla de nieuwe op.
 
+        `prijs` is de actuele stroomprijs (dynamisch tarief); het interval
+        krijgt, net als het vermogen, de prijs van de vorige meting.
         Geeft (kWh zon, kWh net) van dit interval terug.
         """
         dzon = dnet = 0.0
@@ -171,13 +187,18 @@ class ActieveSessie:
                 dnet = self.vorige.net_w * uur / 1000
                 self.kwh_zon += dzon
                 self.kwh_net += dnet
+                if (p := self.vorige.prijs) is not None:
+                    self.kwh_net_geprijsd += dnet
+                    self.kosten_net_eur += dnet * p
+                    self.kwh_geprijsd += dzon + dnet
+                    self.kosten_alles_net_eur += (dzon + dnet) * p
 
         zon_w, net_w = splits_vermogen(laad_w, p1_w, pv_w)
         if laad_w is not None and laad_w > 0:
             self.laatst_geladen_op = nu
             if p1_w is None:
                 self.p1_ontbrak = True
-        self.vorige = Meting(nu, zon_w, net_w)
+        self.vorige = Meting(nu, zon_w, net_w, prijs)
 
         self._verwerk_teller(teller_kwh)
         self._verwerk_ere(ere_eur)
@@ -225,12 +246,17 @@ class ActieveSessie:
                 "tijd": self.vorige.tijd.isoformat(),
                 "zon_w": self.vorige.zon_w,
                 "net_w": self.vorige.net_w,
+                "prijs": self.vorige.prijs,
             },
             "teller_vorige": self.teller_vorige,
             "peblar_kwh": self.peblar_kwh,
             "ere_gereset": self.ere_gereset,
             "ere_eur": self.ere_eur,
             "laatst_geladen_op": _iso(self.laatst_geladen_op),
+            "kwh_net_geprijsd": self.kwh_net_geprijsd,
+            "kosten_net_eur": self.kosten_net_eur,
+            "kwh_geprijsd": self.kwh_geprijsd,
+            "kosten_alles_net_eur": self.kosten_alles_net_eur,
         }
 
     @classmethod
@@ -243,7 +269,13 @@ class ActieveSessie:
                 return None
             vorige = None
             if (v := data.get("vorige")) and (tijd := _tijd(v.get("tijd"))):
-                vorige = Meting(tijd, float(v["zon_w"]), float(v["net_w"]))
+                prijs = v.get("prijs")
+                vorige = Meting(
+                    tijd,
+                    float(v["zon_w"]),
+                    float(v["net_w"]),
+                    None if prijs is None else float(prijs),
+                )
             return cls(
                 start=start,
                 laadstand_begin=data.get("laadstand_begin"),
@@ -256,6 +288,10 @@ class ActieveSessie:
                 ere_gereset=bool(data.get("ere_gereset", False)),
                 ere_eur=data.get("ere_eur"),
                 laatst_geladen_op=_tijd(data.get("laatst_geladen_op")),
+                kwh_net_geprijsd=float(data.get("kwh_net_geprijsd", 0.0)),
+                kosten_net_eur=float(data.get("kosten_net_eur", 0.0)),
+                kwh_geprijsd=float(data.get("kwh_geprijsd", 0.0)),
+                kosten_alles_net_eur=float(data.get("kosten_alles_net_eur", 0.0)),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -266,7 +302,11 @@ class ActieveSessie:
 
 @dataclass(frozen=True, slots=True)
 class Sessierecord:
-    """Afgesloten sessie. Kosten en tarief liggen vast bij het afsluiten."""
+    """Afgesloten sessie. Kosten en tarief liggen vast bij het afsluiten.
+
+    `tarief_net` is bij een dynamisch tarief de gemiddelde prijs over alle
+    geladen kWh: wat het van het net gekost had, gedeeld door de kWh.
+    """
 
     start: datetime
     einde: datetime
@@ -281,6 +321,8 @@ class Sessierecord:
     ere_eur: float | None = None
     peblar_kwh: float | None = None
     splitsing_onvolledig: bool = False
+    # Deel van de kWh dat met de actuele (dynamische) prijs is afgerekend.
+    dynamisch_pct: float | None = None
 
     @property
     def kwh_totaal(self) -> float:
@@ -328,6 +370,9 @@ class Sessierecord:
             "ere_eur": self.ere_eur,
             "peblar_kwh": None if self.peblar_kwh is None else round(self.peblar_kwh, 3),
             "splitsing_onvolledig": self.splitsing_onvolledig,
+            "dynamisch_pct": None
+            if self.dynamisch_pct is None
+            else round(self.dynamisch_pct, 1),
         }
 
     def samenvatting(self) -> dict[str, Any]:
@@ -366,6 +411,7 @@ class Sessierecord:
                 ere_eur=data.get("ere_eur"),
                 peblar_kwh=data.get("peblar_kwh"),
                 splitsing_onvolledig=bool(data.get("splitsing_onvolledig", False)),
+                dynamisch_pct=data.get("dynamisch_pct"),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -379,9 +425,35 @@ def maak_record(
     tarieven: Sequence[Tarief],
     tijdzone: tzinfo,
 ) -> Sessierecord:
-    """Record van een (lopende of afgesloten) sessie, met het tarief van de startdag."""
+    """Record van een (lopende of afgesloten) sessie.
+
+    Elke kWh (net en zon) met een bekende actuele prijs kost die prijs. De
+    rest kost het vaste tarief van de startdag: net het nettarief, zon de
+    terugleververgoeding min de terugleverkosten.
+    """
     tarief = tarief_op(tarieven, sessie.start.astimezone(tijdzone).date())
-    kosten = sessie.kwh_net * tarief.net + sessie.kwh_zon * tarief.zon_netto
+    kwh_net_vast = max(sessie.kwh_net - sessie.kwh_net_geprijsd, 0.0)
+    kwh_zon_geprijsd = max(sessie.kwh_geprijsd - sessie.kwh_net_geprijsd, 0.0)
+    kwh_zon_vast = max(sessie.kwh_zon - kwh_zon_geprijsd, 0.0)
+    kosten_zon_dynamisch = sessie.kosten_alles_net_eur - sessie.kosten_net_eur
+    kosten = (
+        sessie.kosten_net_eur
+        + kwh_net_vast * tarief.net
+        + kosten_zon_dynamisch
+        + kwh_zon_vast * tarief.zon_netto
+    )
+    totaal = sessie.kwh_totaal
+    dynamisch_pct = None
+    tarief_net = tarief.net
+    tarief_zon = tarief.zon_netto
+    if sessie.kwh_geprijsd > 0 and totaal > 0:
+        kwh_vast = max(totaal - sessie.kwh_geprijsd, 0.0)
+        tarief_net = (sessie.kosten_alles_net_eur + kwh_vast * tarief.net) / totaal
+        dynamisch_pct = min(sessie.kwh_geprijsd / totaal * 100, 100.0)
+        if sessie.kwh_zon > 0:
+            tarief_zon = (
+                kosten_zon_dynamisch + kwh_zon_vast * tarief.zon_netto
+            ) / sessie.kwh_zon
     eind_verouderd = laadstand_eind_tijd is None or (
         sessie.laatst_geladen_op is not None
         and _utc(laadstand_eind_tijd) < _utc(sessie.laatst_geladen_op)
@@ -392,14 +464,15 @@ def maak_record(
         kwh_zon=sessie.kwh_zon,
         kwh_net=sessie.kwh_net,
         kosten_eur=kosten,
-        tarief_net=tarief.net,
-        tarief_zon=tarief.zon_netto,
+        tarief_net=tarief_net,
+        tarief_zon=tarief_zon,
         laadstand_begin=sessie.laadstand_begin,
         laadstand_eind=laadstand_eind,
         eind_verouderd=eind_verouderd,
         ere_eur=sessie.ere_eur,
         peblar_kwh=sessie.peblar_kwh,
         splitsing_onvolledig=sessie.p1_ontbrak,
+        dynamisch_pct=dynamisch_pct,
     )
 
 
@@ -509,6 +582,8 @@ CSV_KOLOMMEN = (
     "afwijking_pct",
     "controle_afwijking",
     "splitsing_onvolledig",
+    "tarief_net",
+    "dynamisch_pct",
 )
 
 

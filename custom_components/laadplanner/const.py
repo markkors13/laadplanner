@@ -82,6 +82,13 @@ CONF_SOLCAST_ACTIEF = "solcast_actief"
 CONF_SOLCAST_ENTITEITEN = "solcast_entiteiten"
 CONF_SOLCAST_SCHATTING = "solcast_schatting"
 CONF_HUISVERBRUIK_W = "huisverbruik_w"
+# Dynamische stroomprijzen: plannen op de goedkoopste uren.
+CONF_PRIJZEN_ACTIEF = "prijzen_actief"
+CONF_PRIJS_ENTITEIT = "prijs_entiteit"
+# Actuele all-in prijs voor de sessiekosten (zoals in het energiedashboard).
+CONF_KOSTEN_PRIJS_ENTITEIT = "kosten_prijs_entiteit"
+# Laatste dag (exclusief) van het dynamische tarief; daarna het vaste contract.
+CONF_DYNAMISCH_TOT = "dynamisch_tot"
 
 STANDAARD_MAX_STROOM = 16
 STANDAARD_HYSTERESE_MIN = 5
@@ -101,6 +108,13 @@ STANDAARD_SOLCAST_ENTITEITEN = [
 # erger dan wat extra netstroom.
 STANDAARD_SOLCAST_SCHATTING = "pv_estimate10"
 STANDAARD_HUISVERBRUIK_W = 400
+# Frank Energie: all-in prijs met de uurprijzen van vandaag en morgen in `prices`.
+STANDAARD_PRIJS_ENTITEIT = "sensor.current_electricity_price_all_in"
+# Het energiedashboard rekent met deze sensor: Frank-prijs incl. btw plus
+# inkoopvergoeding en energiebelasting.
+STANDAARD_KOSTEN_PRIJS_ENTITEIT = "sensor.totale_stroomprijs"
+# Tot 1 januari 2027 dynamisch met salderen; daarna het vaste contract.
+STANDAARD_DYNAMISCH_TOT = "2027-01-01"
 
 # Doelen (opgeslagen in de Store), standaard zoals in het prototype.
 STANDAARD_VOORVERWARMEN_MIN = 30

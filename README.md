@@ -18,7 +18,8 @@ Peblar aangestuurd.
 | 3 | Doel | Doel anders niet op tijd haalbaar | `default`, max. stroom |
 | 4 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min) | `default`, max. stroom |
 | 5 | Netblok | Netblok-schedule aan én het doel heeft nog energie nodig | `default`, max. stroom |
-| 6 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
+| 6 | Goedkoopste uren | Dynamische prijzen aan, auto aangesloten en nu in een van de goedkoopste uren voor het doel | `default`, max. stroom |
+| 7 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
 
 Een gekozen strategie blijft minimaal 5 min staan (hysterese); Nu maximaal,
 Boost en Onbekend wisselen direct. Nu maximaal en Boost sluiten elkaar uit:
@@ -47,6 +48,34 @@ de ene aanzetten zet de andere uit.
   berekening tekent het verloop in het paneel.
 - Met de zonnevoorspelling aan (opties → Zonnevoorspelling) schuift netladen
   naar achteren als er vóór vertrek zon verwacht wordt; zie hieronder.
+
+### Dynamisch tarief
+
+Met het dynamische tarief aan (opties → Dynamisch tarief, standaard aan)
+leest de planner de uurprijzen uit het attribuut `prices` van de prijssensor
+(standaard `sensor.current_electricity_price_all_in` van Frank Energie). Tussen
+nu en vertrek − marge kiest hij de goedkoopste uren buiten de piek die samen
+de benodigde netenergie leveren (benodigde energie min de verwachte zon); bij
+gelijke prijs gaat eerder voor. In die uren laadt de auto op vol vermogen van
+het net (strategie Goedkoopste uren), daarbuiten op zon. Elke cyclus wordt
+opnieuw gekozen, met de actuele laadstand.
+
+Het dynamische tarief loopt tot een einddatum (opties, standaard 1-1-2027).
+Tot dan wordt gesaldeerd: een kWh zon in de auto kost de uurprijs van dat
+moment, net als netstroom. Verwachte zon (Solcast) maakt een uur daarom niet
+goedkoper en gaat niet van de benodigde energie af; zon die toch komt,
+verlaagt vanzelf wat nog nodig is. Vanaf de einddatum gelden weer de vaste
+tarieven (opties → Tarief) en plant de planner zoals zonder prijzen: netladen
+zo laat mogelijk, met de verwachte zon ervoor.
+
+- Reiken de prijzen niet tot vertrek − marge (de prijzen van morgen komen
+  rond 15:00), dan plant de planner niet op prijs en wacht hij.
+- De laatste starttijd blijft het vangnet: valt het laden in de goedkope uren
+  tegen, dan laadt Doel alsnog op tijd.
+- "Netladen vanaf" toont het begin van het eerste goedkope blok. Het paneel
+  tekent de stroomprijs als stippellijn in de grafiek.
+- De sessiekosten rekenen netstroom tegen de actuele all-in prijs; zie
+  Sessielogboek.
 
 ### Zonnevoorspelling (Solcast)
 
@@ -95,6 +124,13 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
   sessie krijgt het tarief van haar startdag en verandert daarna niet meer.
   Standaard vanaf 1-1-2027: net € 0,26347, vergoeding € 0,07630, kosten
   € 0,03624 (zon netto € 0,04006).
+- **Dynamisch tarief** (aan): elke cyclus krijgt het interval de actuele
+  all-in prijs uit de kosten-prijssensor (standaard `sensor.totale_stroomprijs`,
+  dezelfde als in het energiedashboard). Netstroom én zon (salderen) kosten
+  dan die prijs; is de prijs even onbekend, dan het vaste tarief. Na de
+  einddatum van het dynamische tarief alleen nog de vaste tarieven. `tarief_net` van de sessie is de gemiddelde prijs over
+  alle geladen kWh, `dynamisch_pct` het deel dat tegen de actuele prijs is
+  afgerekend.
 - **Besparing** = wat alles van het net gekost had min de werkelijke kosten.
 - **Bijgeladen** = laatste Polestar-meting bij loskoppelen − (geschatte)
   laadstand bij aansluiten; `eind_verouderd` als die meting van vóór het einde

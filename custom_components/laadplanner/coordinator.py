@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import logging
 from typing import Any
 
@@ -62,6 +62,10 @@ from .const import (
     CONF_PV_VERMOGEN,
     CONF_RENDEMENT_PCT,
     CONF_HUISVERBRUIK_W,
+    CONF_DYNAMISCH_TOT,
+    CONF_KOSTEN_PRIJS_ENTITEIT,
+    CONF_PRIJS_ENTITEIT,
+    CONF_PRIJZEN_ACTIEF,
     CONF_SOLCAST_ACTIEF,
     CONF_SOLCAST_ENTITEITEN,
     CONF_SOLCAST_SCHATTING,
@@ -94,6 +98,9 @@ from .const import (
     STANDAARD_RENDEMENT_PCT,
     STANDAARD_HUISVERBRUIK_W,
     STANDAARD_SOLCAST_ENTITEITEN,
+    STANDAARD_DYNAMISCH_TOT,
+    STANDAARD_KOSTEN_PRIJS_ENTITEIT,
+    STANDAARD_PRIJS_ENTITEIT,
     STANDAARD_SOLCAST_SCHATTING,
     MIN_STROOM,
     STANDAARD_BOOST_LAADSTAND,
@@ -128,6 +135,7 @@ from .schatting import (
     leer_rendement,
 )
 from .piek import STANDAARD_PIEKUREN, Blok, PiekInstelling, blokken_uit_instellingen
+from .prijzen import Prijs, lees_prijzen
 from .zonprognose import Periode, lees_perioden
 from .sessie import (
     MAX_GAT,
@@ -243,6 +251,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.aangesloten_sinds: datetime | None = None
         # Laatst gebruikte zonnevoorspelling (voor het paneel).
         self.zon_perioden: tuple[Periode, ...] = ()
+        self.prijzen: tuple[Prijs, ...] = ()
         # Pushmeldingen per telefoon: {dienst: {"aan", "soorten"}}.
         self.meldingen: dict[str, dict[str, Any]] = {}
         # Piekuren (in het paneel ingesteld) en de blokken daaruit.
@@ -400,6 +409,56 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             / 1000,
             min_zon_kw=MIN_STROOM * 230 / 1000,
         )
+
+    def lees_prijzen(self) -> tuple[Prijs, ...]:
+        """Uurprijzen uit de prijssensor, als plannen op prijs aan staat."""
+        if not self.dynamisch:
+            return ()
+        state = self.hass.states.get(
+            self._optie(CONF_PRIJS_ENTITEIT, STANDAARD_PRIJS_ENTITEIT)
+        )
+        if state is None:
+            return ()
+        prijzen = lees_prijzen(state.attributes.get("prices"))
+        if (einde := self.dynamisch_einde) is not None:
+            # Na de einddatum geldt het vaste contract: daar niet op uurprijs plannen.
+            # Een vertrek daarna valt zo buiten de bekende prijzen.
+            prijzen = tuple(p for p in prijzen if p.einde <= einde)
+        return prijzen
+
+    @property
+    def dynamisch_einde(self) -> datetime | None:
+        """Begin van het vaste contract (lokale middernacht); None = geen einde."""
+        try:
+            dag = date.fromisoformat(str(self._optie(CONF_DYNAMISCH_TOT, STANDAARD_DYNAMISCH_TOT)))
+        except ValueError:
+            return None
+        return datetime.combine(dag, time(0), tzinfo=dt_util.get_default_time_zone())
+
+    @property
+    def dynamisch(self) -> bool:
+        """Dynamisch tarief (met salderen): plannen op uurprijs, net én zon
+        kosten de actuele prijs. Na de einddatum geldt het vaste contract."""
+        if not self._optie(CONF_PRIJZEN_ACTIEF, True):
+            return False
+        einde = self.dynamisch_einde
+        return einde is None or dt_util.now() < einde
+
+    def actuele_prijs(self) -> float | None:
+        """Actuele all-in stroomprijs voor de kosten; None = vast tarief."""
+        if not self.dynamisch:
+            return None
+        waarde = self._state(
+            entity_id=self._optie(CONF_KOSTEN_PRIJS_ENTITEIT, STANDAARD_KOSTEN_PRIJS_ENTITEIT)
+        )
+        try:
+            prijs = float(waarde) if waarde is not None else None
+        except ValueError:
+            return None
+        # Een prijs buiten ± € 5 is een storing, geen tarief.
+        if prijs is None or not -5 <= prijs <= 5:
+            return None
+        return prijs
 
     def lees_zon_perioden(self, altijd: bool = False) -> tuple[Periode, ...]:
         """Solcast-perioden uit `detailedForecast`, als de voorspelling aan staat.
@@ -808,7 +867,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                     start=nu, laadstand_begin=laadstand_begin
                 )
                 _LOGGER.info("Laadsessie gestart")
-            self._tel_op(*sessie.verwerk(nu, laad_w, p1_w, teller, ere, pv_w))
+            self._tel_op(
+                *sessie.verwerk(nu, laad_w, p1_w, teller, ere, pv_w, self.actuele_prijs())
+            )
             self._bewaar(60)
             return
 
@@ -822,7 +883,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             einde = sessie.vorige.tijd
         else:
             einde = nu
-            self._tel_op(*sessie.verwerk(nu, 0.0, p1_w, teller, ere))
+            self._tel_op(*sessie.verwerk(nu, 0.0, p1_w, teller, ere, None, self.actuele_prijs()))
         record = sluit_af(
             sessie,
             einde,
@@ -984,6 +1045,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         )
 
         zon_perioden = self.zon_perioden = self.lees_zon_perioden()
+        prijzen = self.prijzen = self.lees_prijzen()
         piek = self.piek_blokken = (
             blokken_uit_instellingen(self.piekuren, nu, dt_util.get_default_time_zone())
             if self.piek_aan
@@ -1003,6 +1065,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 zon_perioden=zon_perioden,
                 laadlimiet=laadlimiet,
                 piek=piek,
+                prijzen=prijzen,
             ),
             self._vorige,
             self.planner_config(),

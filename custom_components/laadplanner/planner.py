@@ -11,11 +11,22 @@ unit-testbaar is. De eerste regel die geldt wint:
 5. Voorverwarmen binnen het venster vóór vertrek, als het doel dat wil
 6. Netblok       binnen een netblok (niet in piekuren), en alleen als het
                  doel energie nodig heeft
-7. Piek          in piekuren met de auto aangesloten: alleen zon
-8. Zon           alle andere gevallen
+7. Goedkoop      met dynamische prijzen: binnen de goedkoopste uren die samen
+                 genoeg laadtijd geven voor het doel
+8. Piek          in piekuren met de auto aangesloten: alleen zon
+9. Zon           alle andere gevallen
 
 Piekuren tellen niet mee als laadtijd: de laatste starttijd van het netladen
 schuift zo ver naar voren als nodig om om de piek heen te laden.
+
+Met dynamische prijzen kiest de planner tussen nu en vertrek − marge de
+goedkoopste uren (buiten de piek) die samen de benodigde energie leveren.
+Met het dynamische tarief wordt gesaldeerd: een kWh zon in de auto kost dan de
+uurprijs van dat moment, net als netstroom. Verwachte zon maakt een uur dus
+niet goedkoper en gaat niet van de benodigde energie af; zon die toch komt,
+verlaagt bij de volgende cyclus vanzelf wat nog nodig is.
+De laatste starttijd blijft het vangnet: lukt het niet in de goedkope uren,
+dan laadt Doel alsnog op tijd.
 
 Alle tijdrekening gebeurt in UTC; vertrektijden komen als lokale,
 timezone-aware tijden binnen.
@@ -29,6 +40,7 @@ from enum import StrEnum
 
 from .doelen import Vertrek
 from .piek import Blok, piek_einde, start_voor, vrije_tijd
+from .prijzen import Prijs, goedkoopste_blokken, in_blok, prijs_op
 from .verloop import bereken_verloop
 from .zonprognose import Periode, verwachte_zonne_energie
 
@@ -41,6 +53,7 @@ class Strategie(StrEnum):
     DOEL = "doel"
     VOORVERWARMEN = "voorverwarmen"
     NETBLOK = "netblok"
+    GOEDKOOP = "goedkoop"
     PIEK = "piek"
     ZON = "zon"
     ONBEKEND = "onbekend"
@@ -76,6 +89,8 @@ class PlannerInput:
     boost_tot: float | None = None
     # Piekblokken op het net (UTC, op volgorde, samengevoegd).
     piek: tuple[Blok, ...] = ()
+    # Dynamische stroomprijzen (UTC, op volgorde); leeg = niet op prijs plannen.
+    prijzen: tuple[Prijs, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +121,21 @@ class Doelplan:
     zon_energie_kwh: float = 0.0
     # Doel na begrenzing op de laadlimiet van de auto.
     effectief_doel: float | None = None
+    # Goedkoopste netlaadblokken (UTC). None = niet op prijs gepland (geen
+    # prijzen, of de prijzen reiken niet tot het vertrek).
+    goedkope_blokken: tuple[Blok, ...] | None = None
+
+    def netladen_vanaf(self, nu: datetime) -> datetime | None:
+        """Wanneer het netladen begint: het eerste goedkope blok, uiterlijk de laatste start."""
+        if self.laatste_start is None:
+            return None
+        start = self.laatste_start
+        nu = _utc(nu)
+        for blok_start, blok_einde in self.goedkope_blokken or ():
+            if blok_einde > nu:
+                eerst = max(blok_start, nu).astimezone(start.tzinfo)
+                return min(eerst, start)
+        return start
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +237,7 @@ def bereken_doelplan(
     zon_perioden: tuple[Periode, ...] = (),
     laadlimiet: float | None = None,
     piek: tuple[Blok, ...] = (),
+    prijzen: tuple[Prijs, ...] = (),
 ) -> Doelplan:
     """Benodigde energie (netzijde), laatste starttijd en verwachte laadstand.
 
@@ -225,11 +256,22 @@ def bereken_doelplan(
 
     laatste_start: datetime | None = None
     zon_kwh = 0.0
+    goedkoop: tuple[Blok, ...] | None = None
     if energie > 0:
         start, zon_kwh = _laatste_start(
             _utc(nu), _utc(vertrek.tijd), energie, zon_perioden, config, piek
         )
         laatste_start = start.astimezone(vertrek.tijd.tzinfo)
+        if prijzen:
+            # Salderen: zon kost de uurprijs, dus alle energie uit de goedkoopste
+            # uren; verwachte zon telt niet als gratis.
+            goedkoop = goedkoopste_blokken(
+                nu,
+                _utc(vertrek.tijd) - config.marge,
+                timedelta(hours=energie / config.max_vermogen_kw),
+                prijzen,
+                piek,
+            )
 
     # Haalbaar: met vol vermogen vanaf nu komt de auto op tijd bij het doel.
     resterend_uur = max((_utc(vertrek.tijd) - _utc(nu)).total_seconds(), 0) / 3600
@@ -256,6 +298,7 @@ def bereken_doelplan(
         limiet=plafond,
         piek=piek,
         deadline=_utc(vertrek.tijd) - config.marge,
+        netblokken=goedkoop or (),
     )[-1].laadstand
     return Doelplan(
         vertrek=vertrek,
@@ -265,6 +308,7 @@ def bereken_doelplan(
         haalbaar=maximaal >= doel - LAADSTAND_TOLERANTIE,
         zon_energie_kwh=round(zon_kwh, 3),
         effectief_doel=doel,
+        goedkope_blokken=goedkoop,
     )
 
 
@@ -363,12 +407,26 @@ def _kandidaat(
                 f"Netblok: {doelplan.benodigde_energie_kwh:.1f} kWh nodig voor doel {doel}",
             )
 
+        blok = (
+            in_blok(nu, doelplan.goedkope_blokken)
+            if doelplan.goedkope_blokken and invoer.auto_aangesloten
+            else None
+        )
+        if blok is not None:
+            prijs = prijs_op(nu, invoer.prijzen)
+            bedrag = "" if prijs is None else f" (€ {prijs:.3f}/kWh)".replace(".", ",")
+            return (
+                Strategie.GOEDKOOP,
+                f"Goedkoopste uren{bedrag}: netladen tot "
+                f"{_klok(blok[1], vertrek.tijd, nu)} voor doel {doel}",
+            )
+
     if invoer.auto_aangesloten and piek_tot is not None:
         referentie = invoer.nu if doelplan is None else doelplan.vertrek.tijd
         reden = f"Piekuren tot {_klok(piek_tot, referentie, nu)}: geen netladen"
         if doelplan is not None and doelplan.laatste_start is not None:
             vertrek = doelplan.vertrek
-            start = _utc(doelplan.laatste_start)
+            start = _utc(doelplan.netladen_vanaf(nu))
             wanneer = (
                 f"vanaf {_klok(start, vertrek.tijd, nu)}" if start > piek_tot else "na de piek"
             )
@@ -385,10 +443,12 @@ def _kandidaat(
                 if doelplan.zon_energie_kwh > 0
                 else ""
             )
+            goedkoop = " (goedkoopste uren)" if doelplan.goedkope_blokken else ""
             return (
                 Strategie.ZON,
                 "Laden op zon; netladen vanaf "
-                f"{_klok(doelplan.laatste_start, doelplan.vertrek.tijd, nu)}{zon}",
+                f"{_klok(doelplan.netladen_vanaf(nu), doelplan.vertrek.tijd, nu)}"
+                f"{goedkoop}{zon}",
             )
         return Strategie.ZON, "Laden op zon"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"
@@ -452,6 +512,7 @@ def plan(
             invoer.zon_perioden,
             invoer.laadlimiet,
             invoer.piek,
+            invoer.prijzen,
         )
 
     strategie, reden = _kandidaat(invoer, doelplan, config)

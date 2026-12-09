@@ -298,3 +298,69 @@ def test_splits_vermogen_zon_nooit_meer_dan_pv():
     assert splits_vermogen(9000, 200, pv_w=1500) == (1500.0, 7500.0)
     # Genoeg opwek: ongewijzigd.
     assert splits_vermogen(2000, -500, pv_w=2500) == (2000.0, 0.0)
+
+
+# -- dynamisch tarief ---------------------------------------------------------
+
+
+def test_dynamisch_tarief_kosten_per_interval() -> None:
+    s = ActieveSessie(start=t(0), laadstand_begin=40.0)
+    # Per 10 min (1 kWh bij 6 kW): 3× net tegen € 0,30, 3× net tegen € 0,20,
+    # 3× zon terwijl het net € 0,25 kostte.
+    for i, (p1, prijs) in enumerate([(6000, 0.30)] * 3 + [(6000, 0.20)] * 3 + [(-6000, 0.25)] * 3):
+        s.verwerk(t(10 * i), 6000, p1, None, None, None, prijs)
+    s.verwerk(t(90), 0, 0, None, None, None, 0.25)
+    record = sluit_af(s, t(90), None, None, STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    assert record.kwh_net == pytest.approx(6.0)
+    assert record.kwh_zon == pytest.approx(3.0)
+    # Salderen: ook zon kost de uurprijs. 3 × 0,30 + 3 × 0,20 + 3 × 0,25 = 2,25.
+    assert record.kosten_eur == pytest.approx(2.25)
+    assert record.tarief_net == pytest.approx(2.25 / 9)
+    assert record.tarief_zon == pytest.approx(0.25)
+    assert record.besparing_eur == pytest.approx(0.0)
+    assert record.dynamisch_pct == pytest.approx(100.0)
+
+
+def test_negatieve_prijs_bij_zon_telt_mee() -> None:
+    s = ActieveSessie(start=t(0), laadstand_begin=40.0)
+    s.verwerk(t(0), 6000, -6000, None, None, None, -0.05)
+    s.verwerk(t(10), 0, 0, None, None, None, -0.05)
+    record = sluit_af(s, t(10), None, None, STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    assert record.kosten_eur == pytest.approx(-0.05)
+
+
+def test_dynamisch_tarief_onbekende_prijs_valt_terug_op_vast() -> None:
+    s = ActieveSessie(start=t(0), laadstand_begin=40.0)
+    s.verwerk(t(0), 6000, 6000, None, None, None, 0.30)
+    s.verwerk(t(10), 6000, 6000, None, None, None, None)  # prijs even onbekend
+    s.verwerk(t(20), 0, 0, None, None, None, 0.30)
+    record = sluit_af(s, t(20), None, None, STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    assert record.kosten_eur == pytest.approx(1 * 0.30 + 1 * TARIEF.net)
+    assert record.dynamisch_pct == pytest.approx(50.0)
+
+
+def test_zonder_prijs_vast_tarief_zoals_voorheen() -> None:
+    record = sluit_af(_sessie(), t(40), 43.0, t(35), STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    assert record.tarief_net == TARIEF.net
+    assert record.dynamisch_pct is None
+
+
+def test_dynamisch_roundtrip() -> None:
+    s = ActieveSessie(start=t(0), laadstand_begin=40)
+    s.verwerk(t(0), 5000, 5000, 10.0, 0.0, None, 0.31)
+    s.verwerk(t(5), 5000, 1000, 10.4, 0.2, None, 0.29)
+    assert ActieveSessie.van_dict(s.naar_dict()) == s
+    record = sluit_af(s, t(10), None, None, STANDAARD_TARIEVEN, AMS)
+    terug = Sessierecord.van_dict(record.naar_dict())
+    assert terug is not None
+    assert terug.dynamisch_pct == pytest.approx(record.dynamisch_pct, abs=0.1)
+    # Oude opslag zonder prijsvelden blijft leesbaar.
+    oud = s.naar_dict()
+    for sleutel in ("kwh_net_geprijsd", "kosten_net_eur", "kwh_geprijsd", "kosten_alles_net_eur"):
+        oud.pop(sleutel)
+    oud["vorige"].pop("prijs")
+    assert ActieveSessie.van_dict(oud) is not None

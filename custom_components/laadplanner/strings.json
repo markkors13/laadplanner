@@ -40,6 +40,7 @@
         "menu_options": {
           "instellingen": "Settings",
           "zon": "Solar forecast",
+          "prijzen": "Dynamic tariff",
           "tarief": "Add or change tariff"
         }
       },
@@ -72,6 +73,19 @@
           "teruglever_kosten": "What you pay per kWh fed back. Solar in the car costs compensation minus costs."
         }
       },
+      "prijzen": {
+        "title": "Dynamic tariff",
+        "description": "With a dynamic tariff the car charges for a goal from the grid in the cheapest hours between now and departure (outside peak hours). Until prices are known up to departure, the planner waits; the latest start time remains the safety net, so the goal is always reached. Until the end date energy is netted (salderen): grid energy and solar in the car both cost the current hourly price, and expected solar does not make an hour cheaper. From the end date the fixed tariffs (Tariff) apply again, for planning and costs.",
+        "data": {
+          "prijzen_actief": "Use dynamic tariff",
+          "dynamisch_tot": "Dynamic tariff until (fixed contract from this day)",
+          "prijs_entiteit": "Price sensor for planning (with the prices attribute)",
+          "kosten_prijs_entiteit": "Current all-in price for session costs"
+        },
+        "data_description": {
+          "kosten_prijs_entiteit": "Use the same sensor as the energy dashboard so the costs match."
+        }
+      },
       "zon": {
         "title": "Solar forecast",
         "description": "With the Solcast forecast, grid charging for a goal is postponed when enough sun is expected before departure. Only the surplus above household consumption counts, and only from 1.4 kW (6 A on 1 phase).",
@@ -102,6 +116,7 @@
           "doel": "Target",
           "voorverwarmen": "Preconditioning",
           "netblok": "Grid block",
+          "goedkoop": "Cheapest hours",
           "piek": "Peak hours",
           "zon": "Solar",
           "onbekend": "Unknown"

@@ -40,6 +40,7 @@
         "menu_options": {
           "instellingen": "Instellingen",
           "zon": "Zonnevoorspelling",
+          "prijzen": "Dynamisch tarief",
           "tarief": "Tarief toevoegen of wijzigen"
         }
       },
@@ -72,6 +73,19 @@
           "teruglever_kosten": "Kosten per teruggeleverde kWh. Zonnestroom in de auto kost de vergoeding minus deze kosten."
         }
       },
+      "prijzen": {
+        "title": "Dynamisch tarief",
+        "description": "Met een dynamisch tarief laadt de auto voor een doel van het net in de goedkoopste uren tussen nu en vertrek (buiten de piekuren). Zolang de prijzen niet tot het vertrek bekend zijn, wacht de planner; de laatste starttijd blijft het vangnet, zodat het doel altijd gehaald wordt. Tot de einddatum wordt gesaldeerd: netstroom én zon in de auto kosten de actuele uurprijs, en verwachte zon maakt een uur niet goedkoper. Vanaf de einddatum gelden weer de vaste tarieven (Tarief), voor de planning en de kosten.",
+        "data": {
+          "prijzen_actief": "Dynamisch tarief gebruiken",
+          "dynamisch_tot": "Dynamisch tarief tot (vanaf deze dag het vaste contract)",
+          "prijs_entiteit": "Prijssensor voor de planning (met het attribuut prices)",
+          "kosten_prijs_entiteit": "Actuele all-in prijs voor de sessiekosten"
+        },
+        "data_description": {
+          "kosten_prijs_entiteit": "Gebruik dezelfde sensor als in het energiedashboard, dan kloppen de kosten met elkaar."
+        }
+      },
       "zon": {
         "title": "Zonnevoorspelling",
         "description": "Met de Solcast-voorspelling schuift het netladen voor een doel naar achteren als er vóór vertrek genoeg zon verwacht wordt. Alleen het overschot boven het huisverbruik telt, en alleen vanaf 1,4 kW (6 A op 1 fase).",
@@ -102,6 +116,7 @@
           "doel": "Doel",
           "voorverwarmen": "Voorverwarmen",
           "netblok": "Netblok",
+          "goedkoop": "Goedkoopste uren",
           "piek": "Piekuren",
           "zon": "Zon",
           "onbekend": "Onbekend"
