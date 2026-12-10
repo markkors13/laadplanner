@@ -224,8 +224,10 @@ eerst naast EVCC vergelijken.
 
 ## Installatie
 
-Via HACS als custom repository, of kopieer `custom_components/laadplanner`
-naar de `config/custom_components`-map van Home Assistant en herstart. Voeg
+Via de Marketplace (HACS): voeg `https://github.com/markkors13/laadplanner`
+toe als custom repository met type *Integration*, download "Laadplanner" en
+herstart. Of kopieer `custom_components/laadplanner` naar de
+`config/custom_components`-map van Home Assistant en herstart. Voeg
 daarna de integratie "Laadplanner" toe; de bekende entity-id's staan al
 ingevuld. Een bestaande installatie wordt automatisch gemigreerd: de
 ERE-sensor van Joulo en de Polestar-sensoren voor actieradius, laadlimiet en
