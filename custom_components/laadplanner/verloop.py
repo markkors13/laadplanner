@@ -90,6 +90,12 @@ def bereken_verloop(
     eind = tot.astimezone(UTC)
     start_net = None if laatste_start is None else laatste_start.astimezone(UTC)
     soc = min(laadstand, 100.0)
+    # Stappen eindigen op de grenzen van netblokken, piek en de laatste start,
+    # zodat een blok precies meetelt, waar 'nu' ook valt.
+    grenzen = sorted(
+        {grens.astimezone(UTC) for blok in (*netblokken, *piek) for grens in blok}
+        | ({start_net} if start_net is not None else set())
+    )
     punten: list[Punt] = []
     while tijd <= eind:
         zon = net = 0.0
@@ -99,7 +105,8 @@ def bereken_verloop(
                 start_net is not None
                 and doel is not None
                 and (tijd >= start_net or piek_einde(tijd, netblokken) is not None)
-                and soc < doel
+                # Afrondingsresten tellen als gehaald (anders een los kwartiertje).
+                and soc < doel - 0.01
                 and _net_toegestaan(
                     tijd, soc, doel, piek, deadline,
                     max_laad_kw, rendement, capaciteit_kwh,
@@ -107,7 +114,12 @@ def bereken_verloop(
             ):
                 net = max_laad_kw - zon
         punten.append(Punt(tijd, round(soc, 2), round(zon, 3), round(net, 3)))
-        uren = min(stap, max(eind - tijd, timedelta(0))).total_seconds() / 3600
+        volgende = min(tijd + stap, max(eind, tijd))
+        for grens in grenzen:
+            if tijd < grens < volgende:
+                volgende = grens
+                break
+        uren = (volgende - tijd).total_seconds() / 3600
         per_kw = uren * rendement / capaciteit_kwh * 100
         if zon + net > 0:
             voor = soc
@@ -118,7 +130,5 @@ def bereken_verloop(
             soc = min(soc, max(limiet, voor))
         if uren == 0:
             break
-        tijd += stap
-        if tijd > eind and punten[-1].tijd < eind:
-            tijd = eind
+        tijd = volgende
     return punten

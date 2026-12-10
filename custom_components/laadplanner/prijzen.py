@@ -111,7 +111,10 @@ def goedkoopste_blokken(
     """De goedkoopste tijd tussen `nu` en `eind` met samen `duur` laadtijd.
 
     Piekblokken vallen af. Bij gelijke prijs gaat eerder voor (veiliger).
-    Een prijsblok dat maar deels nodig is, wordt vanaf het begin gebruikt.
+    Een prijsblok dat maar deels nodig is, komt tegen een gekozen buurblok
+    aan, zodat het laden in één keer doorloopt; binnen een prijsblok maakt de
+    plek niet uit voor de kosten. Zonder buurblok, of als het blok nu al
+    loopt, telt het begin.
     None als de prijzen niet tot `eind` bekend zijn: dan is niet te zeggen
     wat het goedkoopst is. Lukt `duur` niet in de beschikbare tijd, dan komt
     alle beschikbare tijd terug; de planner vangt de rest op met de laatste
@@ -133,17 +136,24 @@ def goedkoopste_blokken(
     stukken.sort(key=lambda s: (s[0], s[1]))
 
     gekozen: list[Blok] = []
+    deel: Blok | None = None
     rest = duur
     for _, start, einde in stukken:
         if rest <= timedelta(0):
             break
         lengte = einde - start
-        if lengte >= rest:
-            gekozen.append((start, start + rest))
-            rest = timedelta(0)
+        if lengte > rest:
+            deel = (start, einde)
+            break
+        gekozen.append((start, einde))
+        rest -= lengte
+    if deel is not None:
+        start, einde = deel
+        if start > nu and any(b_start == einde for b_start, _ in gekozen):
+            # Aansluiten op het blok erna.
+            gekozen.append((einde - rest, einde))
         else:
-            gekozen.append((start, einde))
-            rest -= lengte
+            gekozen.append((start, start + rest))
     return samenvoegen(gekozen)
 
 
