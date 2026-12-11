@@ -160,7 +160,7 @@ niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
   met de verwachte zon, de netlaadblokken en het verwachte verloop van de
   laadstand tot vertrek. Eenmalige doelen toevoegen en verwijderen.
 - **Sessies**: totalen deze maand en dit jaar, een staafgrafiek per maand
-  (kWh zon/net of kosten, te wisselen) en de sessielijst; exporteren als CSV downloadt het bestand
+  (kWh zon/net of netto kosten: zon + net − verwachte ERE) en de sessielijst; exporteren als CSV downloadt het bestand
   direct (ook op de telefoon).
 - **Instellingen**: hoofdschakelaar, doelen, voorverwarmen, gebruikte waarden
   (capaciteit, vermogen, rendement, tarief), rendement resetten en een link

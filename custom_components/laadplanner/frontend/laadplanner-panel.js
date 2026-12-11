@@ -1262,13 +1262,13 @@ class LaadplannerPanel extends HTMLElement {
           <h2>Per maand</h2>
           <div class="segment klein" role="radiogroup" aria-label="Toon per maand">
             <button class="${kosten ? "" : "actief"}" data-actie="maandmaat" data-waarde="kwh" role="radio" aria-checked="${!kosten}">kWh</button>
-            <button class="${kosten ? "actief" : ""}" data-actie="maandmaat" data-waarde="kosten" role="radio" aria-checked="${kosten}">Kosten</button>
+            <button class="${kosten ? "actief" : ""}" data-actie="maandmaat" data-waarde="kosten" role="radio" aria-checked="${kosten}">Netto kosten</button>
           </div>
         </div>
         <div id="grafiek-maanden" class="grafiek">${this._maandGrafiek(this._grafiekBreedte)}</div>
         <div class="legenda">
           ${kosten
-            ? '<span><i style="background:var(--lp-kosten)"></i>kosten (zon en net samen)</span>'
+            ? '<span><i style="background:var(--lp-kosten)"></i>netto kosten (zon + net − verwachte ERE)</span>'
             : '<span><i style="background:var(--lp-zon)"></i>zon</span><span><i style="background:var(--lp-net)"></i>net</span>'}
         </div>
       </section>
@@ -1318,8 +1318,10 @@ class LaadplannerPanel extends HTMLElement {
     const H = 150;
     const m = { l: 8, r: 8, t: 18, b: 22 };
     const kosten = this._maandMaat === "kosten";
+    // Netto kosten: zon + net min de verwachte ERE-opbrengst.
+    const netto = (x) => (x.kosten_eur || 0) - (x.ere_eur || 0);
     const max = kosten
-      ? Math.max(1, ...maanden.map((x) => x.kosten_eur || 0))
+      ? Math.max(1, ...maanden.map((x) => netto(x)))
       : Math.max(1, ...maanden.map((x) => x.kwh_zon + x.kwh_net));
     const kolom = (W - m.l - m.r) / maanden.length;
     const balk = Math.max(6, kolom * 0.62);
@@ -1329,18 +1331,18 @@ class LaadplannerPanel extends HTMLElement {
       const xx = m.l + i * kolom + (kolom - balk) / 2;
       const basis = H - m.b;
       const hz = kosten ? 0 : hoogte(mnd.kwh_zon);
-      const hn = kosten ? hoogte(Math.max(0, mnd.kosten_eur || 0)) : hoogte(mnd.kwh_net);
+      const hn = kosten ? hoogte(Math.max(0, netto(mnd))) : hoogte(mnd.kwh_net);
       delen.push(`<rect x="${xx}" y="${basis - hn}" width="${balk}" height="${hn}" class="${kosten ? "balk-kosten" : "balk-net"}"/>`);
       if (!kosten) delen.push(`<rect x="${xx}" y="${basis - hn - hz}" width="${balk}" height="${hz}" class="balk-zon"/>`);
       const [jaar, maand] = mnd.maand.split("-").map(Number);
       const naam = new Date(Date.UTC(jaar, maand - 1, 15)).toLocaleString("nl-NL", { month: "short", timeZone: "UTC" }).replace(".", "");
       delen.push(`<text x="${xx + balk / 2}" y="${H - 6}" class="as as-m">${W < 420 ? naam.slice(0, 1) : naam}</text>`);
-      const totaal = kosten ? mnd.kosten_eur || 0 : mnd.kwh_zon + mnd.kwh_net;
-      if (totaal > 0 && (W >= 420 || i === maanden.length - 1)) {
+      const totaal = kosten ? netto(mnd) : mnd.kwh_zon + mnd.kwh_net;
+      if ((kosten ? mnd.aantal > 0 : totaal > 0) && (W >= 420 || i === maanden.length - 1)) {
         delen.push(`<text x="${xx + balk / 2}" y="${basis - hn - hz - 4}" class="as as-m">${kosten ? `€ ${fmt(totaal)}` : fmt(totaal)}</text>`);
       }
     });
-    const label = kosten ? "Laadkosten per maand in euro" : "Geladen kWh per maand, zon en net";
+    const label = kosten ? "Netto laadkosten per maand in euro: zon en net min de verwachte ERE" : "Geladen kWh per maand, zon en net";
     const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">${delen.join("")}</svg>`;
     return this._tipVak("maanden", W, svg, (x) => {
       const i = Math.floor((x - m.l) / kolom);
@@ -1352,10 +1354,11 @@ class LaadplannerPanel extends HTMLElement {
       if (kosten) {
         return {
           html: `<div class="kopregel">${esc(naam)}</div>
-            <div class="waarde"><i style="background:var(--lp-kosten)"></i>kosten<b>${euro(mnd.kosten_eur)}</b></div>
-            ${totaal > 0 ? `<div class="waarde">per kWh<b>€ ${fmt((mnd.kosten_eur || 0) / totaal, 2)}</b></div>` : ""}
+            <div class="waarde">zon + net<b>${euro(mnd.kosten_eur)}</b></div>
+            <div class="waarde">verwachte ERE<b>− ${euro(mnd.ere_eur || 0)}</b></div>
+            <div class="waarde"><i style="background:var(--lp-kosten)"></i>netto<b>${euro(netto(mnd))}</b></div>
+            ${totaal > 0 ? `<div class="waarde">netto per kWh<b>€ ${fmt(netto(mnd) / totaal, 2)}</b></div>` : ""}
             <div class="waarde">bespaard<b>${euro(mnd.besparing_eur)}</b></div>
-            ${mnd.ere_eur ? `<div class="waarde">ERE<b>${euro(mnd.ere_eur)}</b></div>` : ""}
             <div class="bron">${fmt(totaal, 1)} kWh in ${fmt(mnd.aantal)} ${mnd.aantal === 1 ? "sessie" : "sessies"}</div>`,
           vlak: { x1: m.l + i * kolom, x2: m.l + (i + 1) * kolom, boven: m.t, onder: H - m.b },
           boven: m.t,
@@ -1729,7 +1732,7 @@ const CSS = `
   .balk-zon { fill: var(--lp-zon); }
   .balk-net { fill: var(--lp-net); }
   .balk-kosten { fill: var(--lp-kosten); }
-  .segment.klein { width: 150px; }
+  .segment.klein { width: 190px; }
   .segment.klein button { min-height: 30px; font-size: 13px; }
   .legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
   .legenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; }
