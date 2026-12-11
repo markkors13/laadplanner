@@ -1820,4 +1820,6 @@ const CSS = `
   }
 `;
 
-customElements.define("laadplanner-panel", LaadplannerPanel);
+if (!customElements.get("laadplanner-panel")) {
+  customElements.define("laadplanner-panel", LaadplannerPanel);
+}
