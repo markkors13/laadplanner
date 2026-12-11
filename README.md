@@ -250,3 +250,7 @@ py -3.14 -m venv .venv
 
 De unit-tests dekken de pure modules (`planner.py`, `doelen.py`,
 `schatting.py`, `sessie.py`, `zonprognose.py`, `verloop.py`, `actuator.py`) en hebben Home Assistant niet nodig.
+
+## Licentie
+
+[PolyForm Noncommercial 1.0.0](LICENSE): vrij te gebruiken, aan te passen en te delen voor privé- en ander niet-commercieel gebruik. Commercieel gebruik is niet toegestaan.
