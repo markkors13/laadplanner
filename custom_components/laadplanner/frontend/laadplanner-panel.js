@@ -141,6 +141,8 @@ class LaadplannerPanel extends HTMLElement {
     this._sessiesTonen = 20;
     this._grafiekBreedte = 340;
     this._doelSoort = "laadstand";
+    // Grafiek per maand: "kwh" (zon/net) of "kosten".
+    this._maandMaat = localStorage.getItem("laadplanner-maandmaat") === "kosten" ? "kosten" : "kwh";
     // Voorverwarmen voor een nieuw eenmalig doel.
     this._emVoorverwarmen = true;
     this._bezig = new Set();
@@ -390,6 +392,11 @@ class LaadplannerPanel extends HTMLElement {
         break;
       case "export":
         this._exporteer();
+        break;
+      case "maandmaat":
+        this._maandMaat = waarde === "kosten" ? "kosten" : "kwh";
+        localStorage.setItem("laadplanner-maandmaat", this._maandMaat);
+        this._render();
         break;
       case "doelsoort":
         this._doelSoort = waarde;
@@ -1241,6 +1248,7 @@ class LaadplannerPanel extends HTMLElement {
         </div>
       </section>`;
 
+    const kosten = this._maandMaat === "kosten";
     const sessies = d?.sessies || [];
     const lijst = sessies
       .slice(0, this._sessiesTonen)
@@ -1250,11 +1258,18 @@ class LaadplannerPanel extends HTMLElement {
       ${totaal("Deze maand", periode("maand"))}
       ${totaal("Dit jaar", periode("jaar"))}
       <section class="kaart">
-        <h2>Per maand</h2>
+        <div class="rij">
+          <h2>Per maand</h2>
+          <div class="segment klein" role="radiogroup" aria-label="Toon per maand">
+            <button class="${kosten ? "" : "actief"}" data-actie="maandmaat" data-waarde="kwh" role="radio" aria-checked="${!kosten}">kWh</button>
+            <button class="${kosten ? "actief" : ""}" data-actie="maandmaat" data-waarde="kosten" role="radio" aria-checked="${kosten}">Kosten</button>
+          </div>
+        </div>
         <div id="grafiek-maanden" class="grafiek">${this._maandGrafiek(this._grafiekBreedte)}</div>
         <div class="legenda">
-          <span><i style="background:var(--lp-zon)"></i>zon</span>
-          <span><i style="background:var(--lp-net)"></i>net</span>
+          ${kosten
+            ? '<span><i style="background:var(--lp-kosten)"></i>kosten (zon en net samen)</span>'
+            : '<span><i style="background:var(--lp-zon)"></i>zon</span><span><i style="background:var(--lp-net)"></i>net</span>'}
         </div>
       </section>
       <section class="kaart">
@@ -1302,27 +1317,31 @@ class LaadplannerPanel extends HTMLElement {
     const W = Math.max(280, Math.round(breedte));
     const H = 150;
     const m = { l: 8, r: 8, t: 18, b: 22 };
-    const max = Math.max(1, ...maanden.map((x) => x.kwh_zon + x.kwh_net));
+    const kosten = this._maandMaat === "kosten";
+    const max = kosten
+      ? Math.max(1, ...maanden.map((x) => x.kosten_eur || 0))
+      : Math.max(1, ...maanden.map((x) => x.kwh_zon + x.kwh_net));
     const kolom = (W - m.l - m.r) / maanden.length;
     const balk = Math.max(6, kolom * 0.62);
     const hoogte = (k) => (k / max) * (H - m.t - m.b);
     const delen = [];
     maanden.forEach((mnd, i) => {
       const xx = m.l + i * kolom + (kolom - balk) / 2;
-      const hz = hoogte(mnd.kwh_zon);
-      const hn = hoogte(mnd.kwh_net);
       const basis = H - m.b;
-      delen.push(`<rect x="${xx}" y="${basis - hn}" width="${balk}" height="${hn}" class="balk-net"/>`);
-      delen.push(`<rect x="${xx}" y="${basis - hn - hz}" width="${balk}" height="${hz}" class="balk-zon"/>`);
+      const hz = kosten ? 0 : hoogte(mnd.kwh_zon);
+      const hn = kosten ? hoogte(Math.max(0, mnd.kosten_eur || 0)) : hoogte(mnd.kwh_net);
+      delen.push(`<rect x="${xx}" y="${basis - hn}" width="${balk}" height="${hn}" class="${kosten ? "balk-kosten" : "balk-net"}"/>`);
+      if (!kosten) delen.push(`<rect x="${xx}" y="${basis - hn - hz}" width="${balk}" height="${hz}" class="balk-zon"/>`);
       const [jaar, maand] = mnd.maand.split("-").map(Number);
       const naam = new Date(Date.UTC(jaar, maand - 1, 15)).toLocaleString("nl-NL", { month: "short", timeZone: "UTC" }).replace(".", "");
       delen.push(`<text x="${xx + balk / 2}" y="${H - 6}" class="as as-m">${W < 420 ? naam.slice(0, 1) : naam}</text>`);
-      const totaal = mnd.kwh_zon + mnd.kwh_net;
+      const totaal = kosten ? mnd.kosten_eur || 0 : mnd.kwh_zon + mnd.kwh_net;
       if (totaal > 0 && (W >= 420 || i === maanden.length - 1)) {
-        delen.push(`<text x="${xx + balk / 2}" y="${basis - hn - hz - 4}" class="as as-m">${fmt(totaal)}</text>`);
+        delen.push(`<text x="${xx + balk / 2}" y="${basis - hn - hz - 4}" class="as as-m">${kosten ? `€ ${fmt(totaal)}` : fmt(totaal)}</text>`);
       }
     });
-    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Geladen kWh per maand, zon en net">${delen.join("")}</svg>`;
+    const label = kosten ? "Laadkosten per maand in euro" : "Geladen kWh per maand, zon en net";
+    const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">${delen.join("")}</svg>`;
     return this._tipVak("maanden", W, svg, (x) => {
       const i = Math.floor((x - m.l) / kolom);
       const mnd = maanden[i];
@@ -1330,6 +1349,18 @@ class LaadplannerPanel extends HTMLElement {
       const [jaar, maand] = mnd.maand.split("-").map(Number);
       const naam = new Date(Date.UTC(jaar, maand - 1, 15)).toLocaleString("nl-NL", { month: "long", year: "numeric", timeZone: "UTC" });
       const totaal = mnd.kwh_zon + mnd.kwh_net;
+      if (kosten) {
+        return {
+          html: `<div class="kopregel">${esc(naam)}</div>
+            <div class="waarde"><i style="background:var(--lp-kosten)"></i>kosten<b>${euro(mnd.kosten_eur)}</b></div>
+            ${totaal > 0 ? `<div class="waarde">per kWh<b>€ ${fmt((mnd.kosten_eur || 0) / totaal, 2)}</b></div>` : ""}
+            <div class="waarde">bespaard<b>${euro(mnd.besparing_eur)}</b></div>
+            ${mnd.ere_eur ? `<div class="waarde">ERE<b>${euro(mnd.ere_eur)}</b></div>` : ""}
+            <div class="bron">${fmt(totaal, 1)} kWh in ${fmt(mnd.aantal)} ${mnd.aantal === 1 ? "sessie" : "sessies"}</div>`,
+          vlak: { x1: m.l + i * kolom, x2: m.l + (i + 1) * kolom, boven: m.t, onder: H - m.b },
+          boven: m.t,
+        };
+      }
       return {
         html: `<div class="kopregel">${esc(naam)}</div>
           <div class="waarde"><i style="background:var(--lp-zon)"></i>zon<b>${fmt(mnd.kwh_zon, 1)} kWh</b></div>
@@ -1497,6 +1528,7 @@ const CSS = `
   :host {
     --lp-zon: #f2b705;
     --lp-net: #4a90e2;
+    --lp-kosten: #8c6bd1;
     --lp-piek: #9e9e9e;
     --lp-prijs: #8e6bbf;
     --lp-groen: var(--success-color, #2fb46e);
@@ -1696,6 +1728,9 @@ const CSS = `
   .doel-punt { fill: var(--lp-groen); }
   .balk-zon { fill: var(--lp-zon); }
   .balk-net { fill: var(--lp-net); }
+  .balk-kosten { fill: var(--lp-kosten); }
+  .segment.klein { width: 150px; }
+  .segment.klein button { min-height: 30px; font-size: 13px; }
   .legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--secondary-text-color); }
   .legenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; }
   .legenda i.lijn { height: 3px; border-radius: 2px; background: var(--primary-text-color); vertical-align: 3px; }
