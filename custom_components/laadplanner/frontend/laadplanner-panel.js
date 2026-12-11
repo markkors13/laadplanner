@@ -6,6 +6,8 @@
  * (`laadplanner/data`). Ontworpen voor de telefoon eerst.
  */
 
+// Vanaf dit netaandeel bij laden op zon: melding "aangevuld uit het net".
+const NETSTEUN_W = 100;
 const E = {
   strategie: "sensor.laadplanner_strategie",
   regeling: "switch.laadplanner_laadregeling_actief",
@@ -730,6 +732,21 @@ class LaadplannerPanel extends HTMLElement {
 
   // -- Status ---------------------------------------------------------------
 
+  // Bij laden op zon: de laadpaal laadt nooit onder 6 A (~1,3 kW). Valt het
+  // overschot weg (wolk, warmtepomp start), dan vult hij aan uit het net tot
+  // hij zelf stopt. Dat staat dan onder de reden.
+  _netsteun(strategie, zonW, netW) {
+    if (!["zon", "piek"].includes(strategie) || netW < NETSTEUN_W) return "";
+    const deels = zonW >= NETSTEUN_W;
+    return `<div class="netsteun" role="status">
+        <i class="stip" style="background:var(--lp-net)"></i>
+        <div>
+          <div class="netsteun-titel">${deels ? "Tijdelijk aangevuld uit het net" : "Tijdelijk volledig uit het net"}</div>
+          <div class="sub">${deels ? `${fmt(netW / 1000, 1)} van de ${fmt((zonW + netW) / 1000, 1)} kW` : `${fmt(netW / 1000, 1)} kW`} komt nu van het net, omdat er te weinig zon over is. De laadpaal stopt vanzelf als dat zo blijft.</div>
+        </div>
+      </div>`;
+  }
+
   _status() {
     const soc = getal(this._waarde(E.soc));
     const socAttr = this._st(E.soc)?.attributes || {};
@@ -783,6 +800,7 @@ class LaadplannerPanel extends HTMLElement {
           ${regeling ? "" : '<span class="chip">alleen meekijken</span>'}
         </div>
         <p class="reden">${esc(strat?.attributes?.reden || "")}</p>
+        ${this._netsteun(strat?.state, zonW, netW)}
       </section>
 
       <div class="knop-duo">
@@ -1599,6 +1617,13 @@ const CSS = `
   .rij h2 { margin: 0; }
   .rij-titel { font-size: 15px; font-weight: 500; }
   .reden { margin: 8px 0 0; font-size: 15px; line-height: 1.4; }
+  .netsteun {
+    display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px;
+    border-radius: 12px; background: color-mix(in srgb, var(--lp-net) 10%, transparent);
+  }
+  .netsteun .stip { margin-top: 6px; flex: none; }
+  .netsteun-titel { font-size: 15px; font-weight: 500; line-height: 1.35; }
+  .netsteun .sub { margin-top: 2px; line-height: 1.4; }
   .pil {
     display: inline-block; padding: 4px 14px; border-radius: 16px; font-weight: 500;
     background: color-mix(in srgb, var(--kleur) 18%, transparent); color: var(--primary-text-color);
