@@ -15,11 +15,12 @@ Peblar aangestuurd.
 | – | Onbekend | Laadpaal niet bereikbaar | niets schrijven; melding na 5 min |
 | 1 | Nu maximaal | Schakelaar aan; gaat uit bij loskoppelen | `default`, max. stroom |
 | 2 | Boost | Schakelaar aan; gaat uit zodra de laadstand het boostdoel haalt (begrensd op de laadlimiet van de auto) of bij loskoppelen | `default`, max. stroom |
-| 3 | Doel | Doel anders niet op tijd haalbaar | `default`, max. stroom |
-| 4 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min) | `default`, max. stroom |
-| 5 | Netblok | Netblok-schedule aan én het doel heeft nog energie nodig | `default`, max. stroom |
-| 6 | Goedkoopste uren | Dynamische prijzen aan, auto aangesloten en nu in een van de goedkoopste uren voor het doel | `default`, max. stroom |
-| 7 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
+| 3 | Doel | Doel anders niet op tijd haalbaar; in de piekuren alleen als de tijd buiten de piek tekortschiet | `default`, max. stroom |
+| 4 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min, 5–120 min), als voorverwarmen voor dat doel aan staat | `default`, vast 6 A (± 4,1 kW op 3 fasen), nooit boven de max. stroom |
+| 5 | Netblok | Netblok-schedule aan, buiten de piekuren, én het doel heeft nog energie nodig | `default`, max. stroom |
+| 6 | Goedkoopste uren | Dynamische prijzen aan, auto aangesloten en nu in een van de goedkoopste uren voor het doel (die liggen buiten de piek) | `default`, max. stroom |
+| 7 | Piek | Auto aangesloten en binnen de piekuren: geen netladen | `custom_solar`, net-doel 0 W, max. stroom |
+| 8 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
 
 Een gekozen strategie blijft minimaal 5 min staan (hysterese); Nu maximaal,
 Boost en Onbekend wisselen direct. Nu maximaal en Boost sluiten elkaar uit:
@@ -182,7 +183,7 @@ ongeacht de taal van Home Assistant.
 | `switch.laadplanner_boost` | Vol vermogen tot het boostdoel, daarna terug naar het plan |
 | `number.laadplanner_boost_laadstand` | Boostdoel in % (standaard 80) |
 | `sensor.laadplanner_strategie` | Strategie, met `reden` en `sinds` |
-| `number.laadplanner_voorverwarmen` | Venster vóór vertrek (min, 0 = uit) |
+| `number.laadplanner_voorverwarmen` | Venster vóór vertrek (min, 5–120); uitzetten per doel in het paneel |
 | `sensor.laadplanner_volgend_vertrek` | Eerstvolgende doel, met `dagen` en `doel_id` bij een terugkerend doel |
 | `sensor.laadplanner_geschatte_laadstand` | Schatting, met laatste meting als attribuut |
 | `sensor.laadplanner_benodigde_energie` | kWh tot doel, netzijde |
