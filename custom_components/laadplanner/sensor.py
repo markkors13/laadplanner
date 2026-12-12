@@ -337,7 +337,7 @@ class LopendeSessieSensor(LaadplannerSensor):
     _unrecorded_attributes = frozenset(
         {
             "start", "einde", "kwh_zon", "kwh_net", "kosten_eur", "tarief_net", "tarief_zon",
-            "laadstand_begin", "laadstand_eind", "eind_verouderd", "ere_eur", "peblar_kwh",
+            "laadstand_begin", "laadstand_eind", "laadstand_eind_op", "ere_eur", "peblar_kwh",
             "splitsing_onvolledig", "kwh_totaal", "pct_zon", "bijgeladen_pct", "besparing_eur",
             "afwijking_pct", "controle_afwijking", "dynamisch_pct",
         }

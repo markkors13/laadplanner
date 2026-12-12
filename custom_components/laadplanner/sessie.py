@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 import io
 from typing import Any
@@ -24,6 +24,9 @@ MIN_SESSIE_KWH = 0.05
 MAX_GAT = timedelta(minutes=10)
 # Afwijking tussen integratie en teller van de Peblar die gemarkeerd wordt.
 AFWIJKING_GRENS = 0.05
+# Een laadstand die de auto tot zo lang na het loskoppelen meldt, telt nog als
+# eindstand: in die korte tijd is er (vrijwel) niet gereden.
+EINDSTAND_NA_LOSKOPPELEN = timedelta(minutes=2)
 
 
 def _utc(moment: datetime) -> datetime:
@@ -143,7 +146,6 @@ class ActieveSessie:
     peblar_kwh: float | None = None
     ere_gereset: bool = False
     ere_eur: float | None = None
-    laatst_geladen_op: datetime | None = None
     # Dynamisch tarief: kWh met een bekende prijs en wat die kostten.
     kwh_net_geprijsd: float = 0.0
     kosten_net_eur: float = 0.0
@@ -194,10 +196,8 @@ class ActieveSessie:
                     self.kosten_alles_net_eur += (dzon + dnet) * p
 
         zon_w, net_w = splits_vermogen(laad_w, p1_w, pv_w)
-        if laad_w is not None and laad_w > 0:
-            self.laatst_geladen_op = nu
-            if p1_w is None:
-                self.p1_ontbrak = True
+        if laad_w is not None and laad_w > 0 and p1_w is None:
+            self.p1_ontbrak = True
         self.vorige = Meting(nu, zon_w, net_w, prijs)
 
         self._verwerk_teller(teller_kwh)
@@ -252,7 +252,6 @@ class ActieveSessie:
             "peblar_kwh": self.peblar_kwh,
             "ere_gereset": self.ere_gereset,
             "ere_eur": self.ere_eur,
-            "laatst_geladen_op": _iso(self.laatst_geladen_op),
             "kwh_net_geprijsd": self.kwh_net_geprijsd,
             "kosten_net_eur": self.kosten_net_eur,
             "kwh_geprijsd": self.kwh_geprijsd,
@@ -287,7 +286,6 @@ class ActieveSessie:
                 peblar_kwh=data.get("peblar_kwh"),
                 ere_gereset=bool(data.get("ere_gereset", False)),
                 ere_eur=data.get("ere_eur"),
-                laatst_geladen_op=_tijd(data.get("laatst_geladen_op")),
                 kwh_net_geprijsd=float(data.get("kwh_net_geprijsd", 0.0)),
                 kosten_net_eur=float(data.get("kosten_net_eur", 0.0)),
                 kwh_geprijsd=float(data.get("kwh_geprijsd", 0.0)),
@@ -317,7 +315,8 @@ class Sessierecord:
     tarief_zon: float
     laadstand_begin: float | None = None
     laadstand_eind: float | None = None
-    eind_verouderd: bool = False
+    # Wanneer de auto de eindstand meldde; een latere melding kan hem bijwerken.
+    laadstand_eind_op: datetime | None = None
     ere_eur: float | None = None
     peblar_kwh: float | None = None
     splitsing_onvolledig: bool = False
@@ -366,7 +365,7 @@ class Sessierecord:
             "tarief_zon": round(self.tarief_zon, 5),
             "laadstand_begin": self.laadstand_begin,
             "laadstand_eind": self.laadstand_eind,
-            "eind_verouderd": self.eind_verouderd,
+            "laadstand_eind_op": _iso(self.laadstand_eind_op),
             "ere_eur": self.ere_eur,
             "peblar_kwh": None if self.peblar_kwh is None else round(self.peblar_kwh, 3),
             "splitsing_onvolledig": self.splitsing_onvolledig,
@@ -407,7 +406,7 @@ class Sessierecord:
                 tarief_zon=float(data["tarief_zon"]),
                 laadstand_begin=data.get("laadstand_begin"),
                 laadstand_eind=data.get("laadstand_eind"),
-                eind_verouderd=bool(data.get("eind_verouderd", False)),
+                laadstand_eind_op=_tijd(data.get("laadstand_eind_op")),
                 ere_eur=data.get("ere_eur"),
                 peblar_kwh=data.get("peblar_kwh"),
                 splitsing_onvolledig=bool(data.get("splitsing_onvolledig", False)),
@@ -454,10 +453,6 @@ def maak_record(
             tarief_zon = (
                 kosten_zon_dynamisch + kwh_zon_vast * tarief.zon_netto
             ) / sessie.kwh_zon
-    eind_verouderd = laadstand_eind_tijd is None or (
-        sessie.laatst_geladen_op is not None
-        and _utc(laadstand_eind_tijd) < _utc(sessie.laatst_geladen_op)
-    )
     return Sessierecord(
         start=sessie.start,
         einde=einde,
@@ -468,7 +463,7 @@ def maak_record(
         tarief_zon=tarief_zon,
         laadstand_begin=sessie.laadstand_begin,
         laadstand_eind=laadstand_eind,
-        eind_verouderd=eind_verouderd,
+        laadstand_eind_op=None if laadstand_eind is None else laadstand_eind_tijd,
         ere_eur=sessie.ere_eur,
         peblar_kwh=sessie.peblar_kwh,
         splitsing_onvolledig=sessie.p1_ontbrak,
@@ -491,6 +486,27 @@ def sluit_af(
     if max(record.kwh_totaal, record.peblar_kwh or 0.0) < MIN_SESSIE_KWH:
         return None
     return record
+
+
+def werk_eindstand_bij(
+    record: Sessierecord, laadstand: float | None, tijd: datetime | None
+) -> Sessierecord | None:
+    """Nieuw record als de auto na het afsluiten nog een geldige eindstand meldt.
+
+    De auto meldt zijn laadstand vaak pas kort na het stoppen of loskoppelen.
+    Een melding telt als ze nieuwer is dan de bewaarde eindstand, niet van
+    vóór de sessie is en uiterlijk kort na het loskoppelen is gedaan.
+    """
+    if laadstand is None or tijd is None:
+        return None
+    moment = _utc(tijd)
+    if moment < _utc(record.start) or moment > _utc(record.einde) + EINDSTAND_NA_LOSKOPPELEN:
+        return None
+    if record.laadstand_eind_op is not None and moment <= _utc(record.laadstand_eind_op):
+        return None
+    if record.laadstand_eind == laadstand and record.laadstand_eind_op is not None:
+        return None
+    return replace(record, laadstand_eind=laadstand, laadstand_eind_op=tijd)
 
 
 # -- totalen ----------------------------------------------------------------
@@ -576,7 +592,6 @@ CSV_KOLOMMEN = (
     "laadstand_begin",
     "laadstand_eind",
     "bijgeladen_pct",
-    "eind_verouderd",
     "ere_eur",
     "peblar_kwh",
     "afwijking_pct",

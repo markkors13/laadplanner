@@ -18,6 +18,7 @@ from custom_components.laadplanner.sessie import (
     sluit_af,
     splits_vermogen,
     tarief_op,
+    werk_eindstand_bij,
 )
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -80,7 +81,6 @@ def test_integratie_links_riemann() -> None:
     s.verwerk(t(20), 0, 2000, None, None)  # 1/6 h × (4 zon + 2 net)
     assert s.kwh_zon == pytest.approx(1.0 + 4 / 6)
     assert s.kwh_net == pytest.approx(2 / 6)
-    assert s.laatst_geladen_op == t(10)
     assert s.vermogen == (0.0, 0.0)
 
 
@@ -168,19 +168,45 @@ def test_sluit_af_kosten_en_controle() -> None:
     assert record.kosten_eur == pytest.approx(kosten)
     assert record.besparing_eur == pytest.approx(3 * TARIEF.net - kosten)
     assert record.bijgeladen_pct == 3.0
-    assert not record.eind_verouderd
+    assert record.laadstand_eind_op == t(35)
     assert record.peblar_kwh == pytest.approx(3.0)
     assert record.afwijking_pct == pytest.approx(0.0)
     assert not record.controle_afwijking
     assert record.ere_eur == pytest.approx(0.3)
 
 
-def test_eindmeting_ouder_dan_laatste_laden() -> None:
-    record = sluit_af(_sessie(), t(40), 42.0, t(15), STANDAARD_TARIEVEN, AMS)
-    assert record is not None and record.eind_verouderd
+def test_zonder_eindmeting() -> None:
     record = sluit_af(_sessie(), t(40), None, None, STANDAARD_TARIEVEN, AMS)
-    assert record is not None and record.eind_verouderd
+    assert record is not None
+    assert record.laadstand_eind_op is None
     assert record.bijgeladen_pct is None
+
+
+def test_late_melding_werkt_eindstand_bij() -> None:
+    # Meting om t(15), laden tot t(30), losgekoppeld om t(40).
+    record = sluit_af(_sessie(), t(40), 42.0, t(15), STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    # Melding vlak na het loskoppelen: telt.
+    nieuw = werk_eindstand_bij(record, 43.0, t(41))
+    assert nieuw is not None
+    assert nieuw.laadstand_eind == 43.0 and nieuw.laadstand_eind_op == t(41)
+    assert nieuw.bijgeladen_pct == 3.0
+    # Dezelfde of een oudere melding: niets te doen.
+    assert werk_eindstand_bij(nieuw, 43.0, t(41)) is None
+    assert werk_eindstand_bij(nieuw, 42.0, t(15)) is None
+    # Te lang na het loskoppelen: er kan gereden zijn.
+    assert werk_eindstand_bij(record, 41.0, t(43)) is None
+    # Van vóór de sessie of onbekend: negeren.
+    assert werk_eindstand_bij(record, 30.0, t(-5)) is None
+    assert werk_eindstand_bij(record, None, t(41)) is None
+    assert werk_eindstand_bij(record, 43.0, None) is None
+
+
+def test_late_melding_zonder_eerdere_eindstand() -> None:
+    record = sluit_af(_sessie(), t(40), None, None, STANDAARD_TARIEVEN, AMS)
+    assert record is not None
+    nieuw = werk_eindstand_bij(record, 43.0, t(38))
+    assert nieuw is not None and nieuw.laadstand_eind == 43.0
 
 
 def test_afwijking_boven_vijf_procent() -> None:

@@ -133,9 +133,13 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
   alle geladen kWh, `dynamisch_pct` het deel dat tegen de actuele prijs is
   afgerekend.
 - **Besparing** = wat alles van het net gekost had min de werkelijke kosten.
-- **Bijgeladen** = laatste Polestar-meting bij loskoppelen − (geschatte)
-  laadstand bij aansluiten; `eind_verouderd` als die meting van vóór het einde
-  van het laden is.
+- **Bijgeladen** = geschatte laadstand bij loskoppelen − (geschatte)
+  laadstand bij aansluiten. De eindstand is de laatste Polestar-meting plus
+  wat de Peblar sindsdien geladen heeft (× rendement). Meldt de auto daarna
+  nog een laadstand, gemeten tot 2 minuten na het loskoppelen, dan vervangt
+  die echte meting de schatting.
+- Het tabblad **Sessies** toont de lopende sessie bovenaan, gemarkeerd als
+  *huidige sessie*.
 - **ERE** = hoogste Joulo-schatting in de sessie. Joulo toont bij aansluiten
   kort nog het bedrag van de vorige sessie; waarden tellen pas na de reset
   naar 0.

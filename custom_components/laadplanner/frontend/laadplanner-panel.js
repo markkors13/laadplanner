@@ -1268,10 +1268,18 @@ class LaadplannerPanel extends HTMLElement {
 
     const kosten = this._maandMaat === "kosten";
     const sessies = d?.sessies || [];
-    const lijst = sessies
-      .slice(0, this._sessiesTonen)
-      .map((s) => this._sessieKaart(s))
-      .join("");
+    // De lopende sessie live uit de sensor, bovenaan de lijst.
+    const lopend = this._st(E.lopend);
+    const huidig =
+      lopend && lopend.state !== "unknown" && lopend.state !== "unavailable" && lopend.attributes?.start
+        ? this._sessieKaart(lopend.attributes, true)
+        : "";
+    const lijst =
+      huidig +
+      sessies
+        .slice(0, this._sessiesTonen)
+        .map((s) => this._sessieKaart(s))
+        .join("");
     return `
       ${totaal("Deze maand", periode("maand"))}
       ${totaal("Dit jaar", periode("jaar"))}
@@ -1295,19 +1303,18 @@ class LaadplannerPanel extends HTMLElement {
           <h2>Sessies</h2>
           <button class="knop klein" data-actie="export" ${sessies.length ? "" : "disabled"}>Exporteren (CSV)</button>
         </div>
-        ${lijst ? `<ul class="sessies">${lijst}</ul>` : '<p class="sub">Nog geen afgesloten sessies.</p>'}
+        ${lijst ? `<ul class="sessies">${lijst}</ul>` : '<p class="sub">Nog geen sessies.</p>'}
         ${sessies.length > this._sessiesTonen ? `<button class="knop licht" data-actie="meer">Meer tonen (${sessies.length - this._sessiesTonen})</button>` : ""}
         ${d && d.aantal_sessies > sessies.length ? `<p class="sub">De oudste ${d.aantal_sessies - sessies.length} sessies staan alleen in de export.</p>` : ""}
       </section>`;
   }
 
-  _sessieKaart(s) {
+  _sessieKaart(s, huidig = false) {
     const totaal = getal(s.kwh_totaal) || 0;
     const pz = totaal > 0 ? (s.kwh_zon / totaal) * 100 : 0;
     const vlaggen = [
       s.controle_afwijking ? `<span class="chip waarschuwing" title="Integratie wijkt af van de Peblar-teller">afwijking ${fmt(s.afwijking_pct, 1)}%</span>` : "",
       s.splitsing_onvolledig ? '<span class="chip waarschuwing" title="P1-waarde ontbrak">splitsing onvolledig</span>' : "",
-      s.eind_verouderd ? '<span class="chip" title="Laatste meting van vóór het einde van het laden">eindstand verouderd</span>' : "",
     ].join("");
     const bijgeladen =
       s.laadstand_begin !== null && s.laadstand_eind !== null && s.laadstand_begin !== undefined
@@ -1315,7 +1322,7 @@ class LaadplannerPanel extends HTMLElement {
         : "–";
     return `<li>
       <div class="rij">
-        <div class="rij-titel">${this._dagTijd(s.start)}</div>
+        <div class="rij-titel">${this._dagTijd(s.start)}${huidig ? ' <span class="chip goed">huidige sessie</span>' : ""}</div>
         <div class="middel">${fmt(totaal, 1)} kWh</div>
       </div>
       <div class="splits dun"><span style="width:${pz}%;background:var(--lp-zon)"></span><span style="width:${100 - pz}%;background:var(--lp-net)"></span></div>

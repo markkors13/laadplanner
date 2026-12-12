@@ -149,6 +149,7 @@ from .sessie import (
     naar_csv,
     periode_start,
     sluit_af,
+    werk_eindstand_bij,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -842,14 +843,32 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._bewaar()
         await self.async_refresh()
 
+    def _eindstand(self) -> tuple[float | None, datetime | None]:
+        """Eindstand van de sessie: laatste meting plus wat er sindsdien geladen is.
+
+        Ook na het loskoppelen, want de laadpaalteller loopt dan niet meer op.
+        De tijd is die van de meting, zodat een nieuwere melding van de auto
+        de schatting nog kan vervangen.
+        """
+        if self.anker is None:
+            return None, None
+        stand = schat_laadstand(
+            self.anker,
+            self.getal(CONF_PEBLAR_ENERGIE_TOTAAL),
+            True,
+            self.rendement,
+            self.capaciteit_kwh,
+        )
+        return (None if stand is None else round(stand, 1)), self.anker.tijd
+
     def _bijwerken_sessie(
         self,
         nu: datetime,
         status: str | None,
         aangesloten: bool,
         laadstand_begin: float | None,
-        gemeten: float | None,
-        gemeten_op: datetime | None,
+        eind: float | None,
+        eind_op: datetime | None,
     ) -> None:
         """Sessie openen, bijwerken of afsluiten. Onbekende status: niets doen."""
         if status is None:
@@ -887,8 +906,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         record = sluit_af(
             sessie,
             einde,
-            gemeten,
-            gemeten_op,
+            eind,
+            eind_op,
             self.tarieven,
             dt_util.get_default_time_zone(),
         )
@@ -900,6 +919,23 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.hass.bus.async_fire(EVENT_SESSIE, samenvatting)
         else:
             _LOGGER.info("Laadsessie zonder laden; niet bewaard")
+        self._bewaar()
+
+    def _bijwerken_eindstand(
+        self, gemeten: float | None, gemeten_op: datetime | None
+    ) -> None:
+        """Laat een late melding van de auto de eindstand van de vorige sessie zetten."""
+        if not self.sessies:
+            return
+        bijgewerkt = werk_eindstand_bij(self.sessies[-1], gemeten, gemeten_op)
+        if bijgewerkt is None:
+            return
+        _LOGGER.info(
+            "Eindstand vorige sessie bijgewerkt: %s%% → %s%%",
+            self.sessies[-1].laadstand_eind,
+            bijgewerkt.laadstand_eind,
+        )
+        self.sessies[-1] = bijgewerkt
         self._bewaar()
 
     def _tel_op(self, kwh_zon: float, kwh_net: float) -> None:
@@ -1020,15 +1056,17 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 "De Laadplanner volgt weer het plan.",
                 in_ha=False,
             )
-        self._bijwerken_sessie(nu, status, aangesloten, geschat, gemeten, gemeten_op)
+        eind, eind_op = self._eindstand()
+        self._bijwerken_sessie(nu, status, aangesloten, geschat, eind, eind_op)
+        self._bijwerken_eindstand(gemeten, gemeten_op)
         lopend = (
             None
             if self.actieve_sessie is None
             else maak_record(
                 self.actieve_sessie,
                 nu,
-                gemeten,
-                gemeten_op,
+                eind,
+                eind_op,
                 self.tarieven,
                 dt_util.get_default_time_zone(),
             )
