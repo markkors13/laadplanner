@@ -166,9 +166,10 @@ niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
 - **Sessies**: totalen deze maand en dit jaar, een staafgrafiek per maand
   (kWh zon/net of netto kosten: zon + net − verwachte ERE) en de sessielijst; exporteren als CSV downloadt het bestand
   direct (ook op de telefoon).
-- **Instellingen**: hoofdschakelaar, doelen, voorverwarmen, gebruikte waarden
-  (capaciteit, vermogen, rendement, tarief), rendement resetten en een link
-  naar de opties.
+- **Instellingen**: doelen, voorverwarmen, gebruikte waarden (capaciteit,
+  vermogen, rendement, tarief), rendement resetten, een link naar de opties
+  en helemaal onderaan de hoofdschakelaar. Uitschakelen vraagt om
+  bevestiging, zodat hij niet per ongeluk uitgaat tijdens het scrollen.
 
 Het paneel gebruikt de entiteiten hieronder en drie websocket-commando's:
 `laadplanner/data` (plan, verloop, zon, sessies, maandtotalen),

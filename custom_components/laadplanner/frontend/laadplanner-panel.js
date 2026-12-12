@@ -386,6 +386,11 @@ class LaadplannerPanel extends HTMLElement {
         break;
       case "schakel":
         if (waarde === E.boost && !this._aan(E.boost) && this._boostNietNodig()) break;
+        if (
+          waarde === E.regeling &&
+          this._aan(E.regeling) &&
+          !confirm("Laadregeling uitschakelen?\n\nDe Laadplanner stuurt de laadpaal dan niet meer aan: geen plan, geen doelen, geen boost. Hij rekent alleen nog mee.")
+        ) break;
         this._dienst("switch", this._aan(waarde) ? "turn_off" : "turn_on", { entity_id: waarde }, waarde);
         break;
       case "meer":
@@ -839,7 +844,7 @@ class LaadplannerPanel extends HTMLElement {
       <section class="kaart schakelrij">
         <div>
           <div class="rij-titel">Laadregeling</div>
-          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan. Inschakelen via Instellingen."}</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: de Laadplanner rekent alleen mee en stuurt niets aan. Inschakelen onderaan Instellingen."}</div>
         </div>
         <span class="chip ${regeling ? "goed" : ""}">${regeling ? "ingeschakeld" : "uitgeschakeld"}</span>
       </section>`;
@@ -1496,14 +1501,6 @@ class LaadplannerPanel extends HTMLElement {
     const i = d?.instellingen || {};
     const t = d?.tarief;
     return `
-      <section class="kaart schakelrij">
-        <div>
-          <div class="rij-titel">Laadregeling actief</div>
-          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan." : "Uit: alleen meekijken. Schakel EVCC uit voordat de laadregeling wordt ingeschakeld."}</div>
-        </div>
-        ${this._schakelaar(E.regeling, regeling, "Laadregeling actief")}
-      </section>
-
       <h2 class="tussenkop">Doelen</h2>
       ${this._eenmaligKaart()}
       ${doelen}
@@ -1548,6 +1545,15 @@ class LaadplannerPanel extends HTMLElement {
           ${rendement?.attributes?.bron === "geleerd" ? '<button class="knop licht" data-actie="rendement-reset">Rendement resetten</button>' : ""}
         </div>
         <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken zijn te wijzigen in de opties van de integratie.</p>
+      </section>
+
+      <h2 class="tussenkop">Laadregeling</h2>
+      <section class="kaart schakelrij">
+        <div>
+          <div class="rij-titel">Laadregeling actief</div>
+          <div class="sub">${regeling ? "De Laadplanner stuurt de laadpaal aan. Uitschakelen vraagt om bevestiging." : "Uit: de Laadplanner rekent alleen mee en stuurt de laadpaal niet aan."}</div>
+        </div>
+        ${this._schakelaar(E.regeling, regeling, "Laadregeling actief")}
       </section>`;
   }
 }
