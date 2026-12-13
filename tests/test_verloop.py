@@ -68,3 +68,18 @@ def test_verloop_netladen_precies_tot_doel() -> None:
 def test_verloop_zon_ook_boven_doel() -> None:
     punten = bereken_verloop(T, T + timedelta(hours=6), 58, ZON, None, 60, **ARGS)
     assert punten[-1].laadstand == pytest.approx(68)  # 2 h × 5 kW, doel 60 telt niet
+
+
+def test_verloop_geen_los_blok_door_afgeronde_laadstand() -> None:
+    """Het paneel krijgt de laadstand op 0,1 % afgerond; de goedkope blokken zijn
+    op de onafgeronde stand berekend. Het restje mag geen netladen op de laatste
+    start opleveren (dat viel in een duur uur vlak voor vertrek)."""
+    blok = (T + timedelta(hours=1), T + timedelta(hours=1, minutes=60 * 6 / 11))
+    laatste = T + timedelta(hours=8)
+    # Blok berekend voor 74,04 % → 80 %; paneel rekent met 74,0 %.
+    punten = bereken_verloop(
+        T, T + timedelta(hours=9), 74.0, [], laatste, 80,
+        netblokken=[(blok[0], blok[0] + (blok[1] - blok[0]) * (5.96 / 6))], **ARGS,
+    )
+    assert not [p for p in punten if p.tijd >= laatste and p.net_kw > 0]
+    assert punten[-1].laadstand == pytest.approx(80, abs=0.1)

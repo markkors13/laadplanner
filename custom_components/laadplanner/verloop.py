@@ -17,6 +17,12 @@ from datetime import UTC, datetime, timedelta
 from .piek import Blok, piek_einde, vrije_tijd
 from .zonprognose import Periode
 
+# Zo dicht onder het doel telt als gehaald. Het paneel krijgt de laadstand
+# afgerond op 0,1 %, terwijl de goedkope blokken op de onafgeronde stand zijn
+# berekend; zonder deze marge tekent de grafiek voor dat restje een los blok
+# netladen op de laatste starttijd, vaak in een duur uur vlak voor vertrek.
+GEHAALD_MARGE = 0.1
+
 
 @dataclass(frozen=True, slots=True)
 class Punt:
@@ -106,7 +112,7 @@ def bereken_verloop(
                 and doel is not None
                 and (tijd >= start_net or piek_einde(tijd, netblokken) is not None)
                 # Afrondingsresten tellen als gehaald (anders een los kwartiertje).
-                and soc < doel - 0.01
+                and soc < doel - GEHAALD_MARGE
                 and _net_toegestaan(
                     tijd, soc, doel, piek, deadline,
                     max_laad_kw, rendement, capaciteit_kwh,
