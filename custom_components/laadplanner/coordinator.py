@@ -144,7 +144,7 @@ from .schatting import (
     leer_rendement,
 )
 from .piek import STANDAARD_PIEKUREN, Blok, PiekInstelling, blokken_uit_instellingen
-from .prijzen import Prijs, lees_prijzen
+from .prijzen import Prijs, lees_prijzen, prijzen_naar_opslag
 from .zonprognose import Periode, lees_perioden
 from .sessie import (
     MAX_GAT,
@@ -275,6 +275,9 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         # Laatst gebruikte zonnevoorspelling (voor het paneel).
         self.zon_perioden: tuple[Periode, ...] = ()
         self.prijzen: tuple[Prijs, ...] = ()
+        # Laatst gelezen prijzen (ook opgeslagen): reserve zolang de prijssensor
+        # er niet is, bijvoorbeeld vlak na een herstart.
+        self._bewaarde_prijzen: tuple[Prijs, ...] = ()
         # Pushmeldingen per telefoon: {dienst: {"aan", "soorten"}}.
         self.meldingen: dict[str, dict[str, Any]] = {}
         # Piekuren (in het paneel ingesteld) en de blokken daaruit.
@@ -349,6 +352,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         except ValueError:
             self.gast_laden = STANDAARD_GAST_LADEN
         self.gast_kwh = float(gast.get("kwh", 0.0))
+        self._bewaarde_prijzen = lees_prijzen(data.get("prijzen"))
         if "meldingen" in data:
             self.meldingen = opgeschoond(data["meldingen"], MELDING_SOORTEN)
             # Nieuwe soorten krijgt elke telefoon die meldingen aan heeft. Een
@@ -407,6 +411,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 "laden": self.gast_laden.value,
                 "kwh": self.gast_kwh,
             },
+            "prijzen": prijzen_naar_opslag(self._bewaarde_prijzen, dt_util.utcnow()),
         }
 
     @callback
@@ -472,13 +477,29 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         state = self.hass.states.get(
             self._optie(CONF_PRIJS_ENTITEIT, STANDAARD_PRIJS_ENTITEIT)
         )
-        if state is None:
-            return ()
-        prijzen = lees_prijzen(state.attributes.get("prices"))
+        gelezen = () if state is None else lees_prijzen(state.attributes.get("prices"))
+        if gelezen:
+            if gelezen != self._bewaarde_prijzen:
+                self._bewaarde_prijzen = gelezen
+                self._bewaar()
+            prijzen = gelezen
+        else:
+            # Sensor (nog) niet beschikbaar: de laatst gelezen prijzen gelden nog,
+            # want day-ahead-prijzen veranderen niet meer.
+            prijzen = self._bewaarde_prijzen
         if (einde := self.dynamisch_einde) is not None:
             # Na de einddatum geldt het vaste contract: daar niet op uurprijs plannen.
             # Een vertrek daarna valt zo buiten de bekende prijzen.
             prijzen = tuple(p for p in prijzen if p.einde <= einde)
+        return prijzen
+
+    def _prijzen_voor(self, vertrek: Vertrek | None, prijzen: tuple[Prijs, ...]) -> tuple[Prijs, ...]:
+        """Prijzen voor de planner. Valt het vertrek in het vaste contract, dan
+        komen er nooit prijzen tot het vertrek: dan niet op prijs plannen (en
+        het paneel niet laten wachten op prijzen die niet komen)."""
+        einde = self.dynamisch_einde
+        if vertrek is not None and einde is not None and vertrek.tijd >= einde:
+            return ()
         return prijzen
 
     @property
@@ -1209,7 +1230,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 zon_perioden=zon_perioden,
                 laadlimiet=laadlimiet,
                 piek=piek,
-                prijzen=prijzen,
+                prijzen=self._prijzen_voor(vertrek, prijzen),
                 gast=gast,
                 gast_alleen_zon=self.gast_laden is GastLaden.ZON,
             ),

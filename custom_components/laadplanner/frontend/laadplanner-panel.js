@@ -977,9 +977,11 @@ class LaadplannerPanel extends HTMLElement {
           ${this._tegel("Nog nodig", `${fmt(p.benodigde_energie_kwh, 1)} kWh`, "aan de netzijde")}
           ${(() => {
             const vanaf = p.netladen_vanaf ?? p.laatste_start;
-            const sub = vanaf
-              ? `${this._tijd(vanaf, { weekday: "short", day: "numeric", month: "short" })}${p.goedkoop ? " · goedkoopste uren" : ""}`
-              : "";
+            const dag = vanaf ? this._tijd(vanaf, { weekday: "short", day: "numeric", month: "short" }) : "";
+            if (vanaf && p.wacht_op_prijzen) {
+              return this._tegel("Netladen vanaf", `uiterlijk ${this._tijd(vanaf)}`, `${dag} · wacht op de prijzen`);
+            }
+            const sub = vanaf ? `${dag}${p.goedkoop ? " · goedkoopste uren" : ""}` : "";
             return this._tegel("Netladen vanaf", vanaf ? this._tijd(vanaf) : "niet nodig", sub);
           })()}
           ${this._tegel("Verwacht bij vertrek", `${fmt(p.verwachte_laadstand)}%`, p.haalbaar ? '<span class="chip goed">haalbaar</span>' : '<span class="chip waarschuwing">niet haalbaar</span>')}
@@ -1006,6 +1008,7 @@ class LaadplannerPanel extends HTMLElement {
           <span><i class="lijn"></i>laadstand</span>
           ${d.prijzen?.length ? '<span><i class="lijn prijs"></i>stroomprijs</span>' : ""}
         </div>
+        ${p?.wacht_op_prijzen ? '<p class="sub">De stroomprijzen tot het vertrek zijn nog niet bekend. Het netladen vlak voor vertrek is het vangnet; zodra de prijzen er zijn (meestal in de loop van de middag) plant de Laadplanner het laden in de goedkoopste uren.</p>' : ""}
         ${d.zon_actief ? "" : '<p class="sub">De zonnevoorspelling staat uit: de planner rekent zonder zon. Inschakelen via de opties.</p>'}
       </section>`;
   }

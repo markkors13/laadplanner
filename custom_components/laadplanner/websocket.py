@@ -151,6 +151,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             "laatste_start": _iso(plan_.laatste_start),
             "netladen_vanaf": _iso(plan_.netladen_vanaf(nu)),
             "goedkoop": plan_.goedkope_blokken is not None,
+            "wacht_op_prijzen": plan_.wacht_op_prijzen,
             "verwachte_laadstand": plan_.verwachte_laadstand,
             "haalbaar": plan_.haalbaar,
             "zon_energie_kwh": plan_.zon_energie_kwh,

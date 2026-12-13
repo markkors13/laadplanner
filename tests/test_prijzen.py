@@ -25,6 +25,7 @@ from custom_components.laadplanner.prijzen import (
     goedkoopste_blokken,
     lees_prijzen,
     prijs_op,
+    prijzen_naar_opslag,
 )
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -211,7 +212,34 @@ def test_plan_wacht_als_prijzen_niet_tot_vertrek_reiken() -> None:
     beslissing = plan(invoer(ams(4, 22), prijs=prijzen(tot_uur=5)), config=CONFIG)
     assert beslissing.strategie == Strategie.ZON
     assert beslissing.doelplan.goedkope_blokken is None
-    assert "goedkoopste" not in beslissing.reden
+    assert beslissing.doelplan.wacht_op_prijzen
+    assert "(goedkoopste uren)" not in beslissing.reden
+    assert "netladen uiterlijk vanaf morgen 04:52" in beslissing.reden
+    assert "zodra de prijzen tot vertrek bekend zijn" in beslissing.reden
+
+
+def test_wacht_op_prijzen_alleen_met_onvolledige_prijzen() -> None:
+    def wacht(laadstand: float, reeks: tuple[Prijs, ...]) -> bool:
+        return bereken_doelplan(
+            ams(4, 22), VERTREK, laadstand, False, CONFIG, prijzen=reeks
+        ).wacht_op_prijzen
+
+    assert wacht(50.0, prijzen(tot_uur=5))
+    assert not wacht(50.0, prijzen())
+    # Geen prijzen (vast tarief): er komt niets om op te wachten.
+    assert not wacht(50.0, ())
+    # Doel al gehaald: geen netladen, dus ook niet wachten.
+    assert not wacht(80.0, prijzen(tot_uur=5))
+
+
+def test_prijzen_naar_opslag_en_terug() -> None:
+    reeks = prijzen()
+    nu = ams(5, 2, 30)
+    terug = lees_prijzen(prijzen_naar_opslag(reeks, nu))
+    # Voorbije uren vallen weg; het lopende uur en alles daarna blijft.
+    assert terug == tuple(p for p in reeks if p.einde > utc(nu))
+    assert terug[0].start == utc(ams(5, 2))
+    assert lees_prijzen(prijzen_naar_opslag(reeks, ams(6, 0))) == ()
 
 
 def test_plan_goedkoop_alleen_met_auto() -> None:

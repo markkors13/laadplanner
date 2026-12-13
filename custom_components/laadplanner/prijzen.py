@@ -63,6 +63,20 @@ def lees_prijzen(reeks: Any) -> tuple[Prijs, ...]:
     return tuple(sorted(prijzen.values(), key=lambda p: p.start))
 
 
+def prijzen_naar_opslag(prijzen: Sequence[Prijs], nu: datetime) -> list[dict[str, Any]]:
+    """Prijzen die nog niet voorbij zijn, in de vorm die `lees_prijzen` leest.
+
+    Zo kent de planner na een herstart de prijzen al voordat de prijssensor
+    weer geladen is: day-ahead-prijzen veranderen niet meer.
+    """
+    nu = _utc(nu)
+    return [
+        {"from": p.start.isoformat(), "till": p.einde.isoformat(), "price": p.prijs}
+        for p in prijzen
+        if p.einde > nu
+    ]
+
+
 def prijs_op(moment: datetime, prijzen: Sequence[Prijs]) -> float | None:
     """Prijs op `moment`, of None als die onbekend is."""
     moment = _utc(moment)

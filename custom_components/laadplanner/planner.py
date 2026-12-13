@@ -133,6 +133,9 @@ class Doelplan:
     # Goedkoopste netlaadblokken (UTC). None = niet op prijs gepland (geen
     # prijzen, of de prijzen reiken niet tot het vertrek).
     goedkope_blokken: tuple[Blok, ...] | None = None
+    # Er zijn prijzen, maar nog niet tot het vertrek (de prijzen van morgen
+    # komen rond 13:00): tot dan staat alleen de laatste starttijd in het plan.
+    wacht_op_prijzen: bool = False
 
     def netladen_vanaf(self, nu: datetime) -> datetime | None:
         """Wanneer het netladen begint: het eerste goedkope blok, uiterlijk de laatste start."""
@@ -318,6 +321,7 @@ def bereken_doelplan(
         zon_energie_kwh=round(zon_kwh, 3),
         effectief_doel=doel,
         goedkope_blokken=goedkoop,
+        wacht_op_prijzen=bool(prijzen) and energie > 0 and goedkoop is None,
     )
 
 
@@ -463,11 +467,16 @@ def _kandidaat(
                 else ""
             )
             goedkoop = " (goedkoopste uren)" if doelplan.goedkope_blokken else ""
+            vanaf = _klok(doelplan.netladen_vanaf(nu), doelplan.vertrek.tijd, nu)
+            if doelplan.wacht_op_prijzen:
+                return (
+                    Strategie.ZON,
+                    f"Laden op zon; netladen uiterlijk vanaf {vanaf}{zon}. "
+                    "De goedkoopste uren volgen zodra de prijzen tot vertrek bekend zijn",
+                )
             return (
                 Strategie.ZON,
-                "Laden op zon; netladen vanaf "
-                f"{_klok(doelplan.netladen_vanaf(nu), doelplan.vertrek.tijd, nu)}"
-                f"{goedkoop}{zon}",
+                f"Laden op zon; netladen vanaf {vanaf}{goedkoop}{zon}",
             )
         return Strategie.ZON, "Laden op zon"
     return Strategie.ZON, "Geen auto aangesloten; laadpaal staat klaar op zon"

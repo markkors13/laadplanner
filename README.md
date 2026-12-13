@@ -102,8 +102,12 @@ verlaagt vanzelf wat nog nodig is. Vanaf de einddatum gelden weer de vaste
 tarieven (opties → Tarief) en plant de planner zoals zonder prijzen: netladen
 zo laat mogelijk, met de verwachte zon ervoor.
 
-- Reiken de prijzen niet tot vertrek − marge (de prijzen van morgen komen
-  rond 15:00), dan plant de planner niet op prijs en wacht hij.
+- Reiken de prijzen niet tot vertrek − marge (de prijzen van morgen komen in
+  de loop van de middag), dan plant de planner niet op prijs en wacht hij. In
+  het plan staat dan alleen het vangnet vlak voor vertrek; het paneel toont
+  "uiterlijk" bij Netladen vanaf en zegt dat het op de prijzen wacht.
+- De laatst gelezen prijzen worden bewaard. Is de prijssensor even weg,
+  bijvoorbeeld vlak na een herstart, dan plant de Laadplanner daarmee verder.
 - De laatste starttijd blijft het vangnet: valt het laden in de goedkope uren
   tegen, dan laadt Doel alsnog op tijd.
 - "Netladen vanaf" toont het begin van het eerste goedkope blok. Het paneel
