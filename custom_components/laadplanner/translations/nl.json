@@ -112,6 +112,7 @@
         "name": "Strategie",
         "state": {
           "nu_maximaal": "Nu maximaal",
+          "gast": "Gastauto",
           "boost": "Boost",
           "doel": "Doel",
           "voorverwarmen": "Voorverwarmen",
@@ -192,6 +193,18 @@
       },
       "boost": {
         "name": "Boost"
+      },
+      "gast": {
+        "name": "Gastauto"
+      }
+    },
+    "select": {
+      "gast_laden": {
+        "name": "Gastauto laadt",
+        "state": {
+          "maximaal": "Op vol vermogen",
+          "zon": "Alleen op zon"
+        }
       }
     }
   },

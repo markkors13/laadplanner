@@ -76,6 +76,7 @@ from .const import (
     CONF_MELDING_DIENST,
     MELDING_AFWIJKING,
     MELDING_BOOST,
+    MELDING_GAST,
     MELDING_MODBUS,
     MELDING_SOORT,
     MELDING_SOORTEN,
@@ -107,6 +108,14 @@ from .const import (
     STANDAARD_VOORVERWARMEN_MIN,
     TELLER_BEWAARTIJD_UUR,
     VEROUDERD_NA_UUR,
+)
+from .gast import (
+    GAST_NA,
+    STANDAARD_GAST_LADEN,
+    GastLaden,
+    eigen_auto_los,
+    eigen_teller,
+    is_gast,
 )
 from .meldingen import async_toestellen, ontvangers, opgeschoond, startinstellingen
 from .doelen import (
@@ -159,6 +168,13 @@ ONGELDIG = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
 # Zo lang krijgt de Peblar om een geschreven instelling als state te melden.
 WACHTTIJD_NA_SCHRIJVEN = timedelta(seconds=60)
 
+# Meldt de eigen auto na het aansluiten "niet aangesloten", dan wordt zijn
+# cloud op deze momenten ververst, voordat het een gast wordt (GAST_NA).
+GAST_VERVERS_NA = (timedelta(minutes=1), GAST_NA - timedelta(minutes=1))
+
+# Meldingsoorten die er waren voordat de opslag ze bijhield.
+MELDING_SOORTEN_VOOR_GAST = ("boost", "onhaalbaar", "afwijking", "onbereikbaar")
+
 ROL_NAAR_CONF: dict[Rol, str] = {
     Rol.MODUS: CONF_PEBLAR_MODUS,
     Rol.STROOM: CONF_PEBLAR_STROOM,
@@ -200,6 +216,8 @@ class LaadplannerData:
     zon_voorspelling: bool = False
     # Peblar volgt het plan niet (na herhaald terugzetten); leesbare uitleg.
     afwijking: str | None = None
+    # Er hangt een gastauto aan de laadpaal (niet de eigen auto).
+    gast: bool = False
 
 
 class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
@@ -230,6 +248,10 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self._afwijking: str | None = None
         self._laatste_poll: datetime | None = None
         self._tellermetingen: list[TellerMeting] = []
+        # Gastauto: is het nu een gast, en hoe vaak is de eigen auto ververst
+        # sinds het aansluiten.
+        self.gast = False
+        self._gast_verversingen = 0
 
         # Opgeslagen in de Store.
         self._store: Store[dict[str, Any]] = Store(hass, OPSLAG_VERSIE, OPSLAG_SLEUTEL)
@@ -259,6 +281,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.piek_aan: bool = True
         self.piekuren: list[PiekInstelling] = list(STANDAARD_PIEKUREN)
         self.piek_blokken: tuple[Blok, ...] = ()
+        # Gastauto: handmatige keuze (None = automatisch; geldt tot het
+        # loskoppelen), hoe een gast laadt en alle energie van afgesloten
+        # gastsessies (gaat af van de teller voor de schatting).
+        self.gast_handmatig: bool | None = None
+        self.gast_laden: GastLaden = STANDAARD_GAST_LADEN
+        self.gast_kwh = 0.0
 
     # -- opslag -------------------------------------------------------------
 
@@ -302,6 +330,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             if (record := Sessierecord.van_dict(item)) is not None
         ]
         self.actieve_sessie = ActieveSessie.van_dict(data.get("actieve_sessie"))
+        # Een gast die al aan de laadpaal hing: geen nieuwe melding na een herstart.
+        self.gast = self.actieve_sessie is not None and self.actieve_sessie.gast
         self.energie_zon_kwh = float(data.get("energie_zon_kwh", 0.0))
         self.energie_net_kwh = float(data.get("energie_net_kwh", 0.0))
         leren = data.get("rendement") or {}
@@ -311,8 +341,26 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         self.leerbasis = Anker.van_dict(data.get("leerbasis"))
         sinds = data.get("aangesloten_sinds")
         self.aangesloten_sinds = dt_util.parse_datetime(sinds) if sinds else None
+        gast = data.get("gast") or {}
+        handmatig = gast.get("handmatig")
+        self.gast_handmatig = None if handmatig is None else bool(handmatig)
+        try:
+            self.gast_laden = GastLaden(gast.get("laden", STANDAARD_GAST_LADEN))
+        except ValueError:
+            self.gast_laden = STANDAARD_GAST_LADEN
+        self.gast_kwh = float(gast.get("kwh", 0.0))
         if "meldingen" in data:
             self.meldingen = opgeschoond(data["meldingen"], MELDING_SOORTEN)
+            # Nieuwe soorten krijgt elke telefoon die meldingen aan heeft. Een
+            # opslag zonder lijst is van vóór de gastmelding.
+            gezien = data.get("melding_soorten", MELDING_SOORTEN_VOOR_GAST)
+            if nieuw := [soort for soort in MELDING_SOORTEN if soort not in gezien]:
+                for item in self.meldingen.values():
+                    if item["aan"]:
+                        item["soorten"] = [
+                            s for s in MELDING_SOORTEN if s in item["soorten"] or s in nieuw
+                        ]
+                self._bewaar()
         else:
             # Eerste keer: de telefoon uit de oude optie krijgt alle meldingen.
             oud = self.config_entry.options.get(CONF_MELDING_DIENST)
@@ -353,6 +401,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             if self.aangesloten_sinds is None
             else self.aangesloten_sinds.isoformat(),
             "meldingen": self.meldingen,
+            "melding_soorten": list(MELDING_SOORTEN),
+            "gast": {
+                "handmatig": self.gast_handmatig,
+                "laden": self.gast_laden.value,
+                "kwh": self.gast_kwh,
+            },
         }
 
     @callback
@@ -604,6 +658,21 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.nu_maximaal = False
         await self.async_refresh()
 
+    async def async_zet_gast(self, aan: bool) -> None:
+        """Handmatig: de (volgende) auto is wel of geen gast, tot het loskoppelen.
+
+        Uitzetten zonder auto aan de laadpaal zet de herkenning weer op
+        automatisch, in plaats van de volgende auto als eigen auto vast te zetten.
+        """
+        self.gast_handmatig = aan if aan or self.aangesloten_sinds is not None else None
+        self._bewaar()
+        await self.async_refresh()
+
+    async def async_zet_gast_laden(self, laden: GastLaden) -> None:
+        self.gast_laden = GastLaden(laden)
+        self._bewaar()
+        await self.async_refresh()
+
     async def async_zet_boost_laadstand(self, laadstand: int) -> None:
         self.boost_laadstand = int(laadstand)
         self._bewaar()
@@ -780,11 +849,23 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             )
             self._melding_onbereikbaar = True
 
+    def _eigen_teller(self) -> float | None:
+        """Laadpaalteller zonder de energie die gasten geladen hebben.
+
+        Alle schattingen van de laadstand rekenen hiermee, zodat de kWh van een
+        gast nooit bij de eigen auto opgeteld worden.
+        """
+        lopend = 0.0 if self.actieve_sessie is None else self.actieve_sessie.gast_kwh
+        return eigen_teller(self.getal(CONF_PEBLAR_ENERGIE_TOTAAL), self.gast_kwh, lopend)
+
     def _bijwerken_schatting(
         self, nu: datetime, aangesloten: bool
     ) -> tuple[float | None, float | None, datetime | None, bool]:
-        """Werk tellerstanden en anker bij; geef schatting, meting, tijd, verouderd."""
-        teller = self.getal(CONF_PEBLAR_ENERGIE_TOTAAL)
+        """Werk tellerstanden en anker bij; geef schatting, meting, tijd, verouderd.
+
+        `aangesloten` gaat over de eigen auto: niet bij een gast.
+        """
+        teller = self._eigen_teller()
         if teller is not None:
             self._tellermetingen = voeg_tellermeting_toe(
                 self._tellermetingen,
@@ -854,7 +935,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             return None, None
         stand = schat_laadstand(
             self.anker,
-            self.getal(CONF_PEBLAR_ENERGIE_TOTAAL),
+            self._eigen_teller(),
             True,
             self.rendement,
             self.capaciteit_kwh,
@@ -866,6 +947,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         nu: datetime,
         status: str | None,
         aangesloten: bool,
+        gast: bool,
         laadstand_begin: float | None,
         eind: float | None,
         eind_op: datetime | None,
@@ -886,6 +968,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                     start=nu, laadstand_begin=laadstand_begin
                 )
                 _LOGGER.info("Laadsessie gestart")
+            sessie.gast = gast
             self._tel_op(
                 *sessie.verwerk(nu, laad_w, p1_w, teller, ere, pv_w, self.actuele_prijs())
             )
@@ -912,6 +995,10 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             dt_util.get_default_time_zone(),
         )
         self.actieve_sessie = None
+        if sessie.gast:
+            # Vanaf nu staat deze energie in gast_kwh in plaats van in de sessie.
+            self.gast_kwh += sessie.gast_kwh
+            _LOGGER.info("Gastsessie afgesloten: %.2f kWh", sessie.gast_kwh)
         if record is not None:
             self.sessies.append(record)
             samenvatting = record.samenvatting()
@@ -950,21 +1037,24 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             bereken_totalen(records, periode_start(nu, tijdzone, "jaar")),
         )
 
-    async def _async_poll_auto(self, nu: datetime, status: str | None) -> None:
-        """Ververs de Polestar-sensoren tijdens het laden, nooit daarbuiten."""
+    async def _async_poll_auto(self, nu: datetime, status: str | None, gast: bool) -> None:
+        """Ververs de Polestar-sensoren tijdens het laden, nooit daarbuiten.
+
+        Niet als er een gast laadt: de eigen auto staat dan niet aan de lader.
+        """
         minuten = int(self._optie(CONF_POLL_MIN, STANDAARD_POLL_MIN))
-        if minuten <= 0 or status != PEBLAR_STATUS_LADEN:
+        if minuten <= 0 or status != PEBLAR_STATUS_LADEN or gast:
             return
         if self._laatste_poll is not None and nu - self._laatste_poll < timedelta(minutes=minuten):
             return
-        entiteiten = [
-            entity_id
-            for conf in (CONF_AUTO_LAADSTAND, CONF_AUTO_LAATST_BIJGEWERKT)
-            if (entity_id := self._entiteit(conf))
-        ]
+        self._laatste_poll = nu
+        await self._async_ververs_auto(CONF_AUTO_LAADSTAND, CONF_AUTO_LAATST_BIJGEWERKT)
+
+    async def _async_ververs_auto(self, *rollen: str) -> None:
+        """Laat de cloud van de auto deze sensoren nu bijwerken."""
+        entiteiten = [entity_id for conf in rollen if (entity_id := self._entiteit(conf))]
         if not entiteiten:
             return
-        self._laatste_poll = nu
         try:
             await self.hass.services.async_call(
                 "homeassistant",
@@ -1029,7 +1119,21 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         # is, betekent niet dat de auto is losgekoppeld.
         if status is not None and aangesloten != (self.aangesloten_sinds is not None):
             self.aangesloten_sinds = nu if aangesloten else None
+            self._gast_verversingen = 0
+            if not aangesloten and self.gast_handmatig is not None:
+                # Een handmatige keuze geldt tot het loskoppelen.
+                _LOGGER.info("Auto losgekoppeld: gastkeuze vervalt")
+                self.gast_handmatig = None
             self._bewaar()
+
+        gast = (
+            await self._async_bijwerken_gast(nu, aangesloten)
+            if status is not None
+            else self.gast  # Laadpaal even onbereikbaar: niets veranderd.
+        )
+        # Alles over de laadstand gaat over de eigen auto: bij een gast is die
+        # niet aangesloten.
+        eigen_aangesloten = aangesloten and not gast
 
         # Verlopen eenmalige doelen opruimen.
         actueel = verwijder_verlopen(nu, self.eenmalig)
@@ -1037,11 +1141,13 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.eenmalig = actueel
             self._bewaar()
 
-        geschat, gemeten, gemeten_op, verouderd = self._bijwerken_schatting(nu, aangesloten)
+        geschat, gemeten, gemeten_op, verouderd = self._bijwerken_schatting(
+            nu, eigen_aangesloten
+        )
         laadlimiet = self.getal(CONF_AUTO_LAADLIMIET)
         if (
             self.boost
-            and aangesloten
+            and eigen_aangesloten
             and boost_gehaald(geschat, self.boost_laadstand, laadlimiet)
         ):
             _LOGGER.info(
@@ -1057,7 +1163,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 in_ha=False,
             )
         eind, eind_op = self._eindstand()
-        self._bijwerken_sessie(nu, status, aangesloten, geschat, eind, eind_op)
+        self._bijwerken_sessie(nu, status, aangesloten, gast, geschat, eind, eind_op)
         self._bijwerken_eindstand(gemeten, gemeten_op)
         lopend = (
             None
@@ -1104,6 +1210,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
                 laadlimiet=laadlimiet,
                 piek=piek,
                 prijzen=prijzen,
+                gast=gast,
+                gast_alleen_zon=self.gast_laden is GastLaden.ZON,
             ),
             self._vorige,
             self.planner_config(),
@@ -1117,8 +1225,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         else:
             self._laatst_geschreven = None
             self._afwijking_opgelost()
-        self._bijwerken_melding_onhaalbaar(beslissing, aangesloten)
-        await self._async_poll_auto(nu, status)
+        self._bijwerken_melding_onhaalbaar(beslissing, eigen_aangesloten)
+        await self._async_poll_auto(nu, status, gast)
 
         return LaadplannerData(
             beslissing=beslissing,
@@ -1147,7 +1255,64 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             rendement_laatste_meting=self.rendement_laatste_meting,
             zon_voorspelling=bool(zon_perioden),
             afwijking=self._afwijking,
+            gast=gast,
         )
+
+    async def _async_bijwerken_gast(self, nu: datetime, aangesloten: bool) -> bool:
+        """Bepaal of er een gast aan de laadpaal hangt, met melding bij een wissel.
+
+        Meldt de eigen auto na het aansluiten "niet aangesloten", dan wordt zijn
+        cloud eerst nog twee keer ververst: een trage melding mag geen gast maken.
+        """
+        verbinding = self._state(CONF_AUTO_VERBINDING)
+        if (
+            aangesloten
+            and self.aangesloten_sinds is not None
+            and self.gast_handmatig is None
+            and eigen_auto_los(verbinding)
+            and self._gast_verversingen < len(GAST_VERVERS_NA)
+            and nu - self.aangesloten_sinds >= GAST_VERVERS_NA[self._gast_verversingen]
+        ):
+            self._gast_verversingen += 1
+            await self._async_ververs_auto(
+                CONF_AUTO_VERBINDING, CONF_AUTO_LAADSTAND, CONF_AUTO_LAATST_BIJGEWERKT
+            )
+
+        gast = aangesloten and is_gast(
+            self.aangesloten_sinds, nu, verbinding, self.gast_handmatig, self.gast
+        )
+        if gast != self.gast:
+            self.gast = gast
+            if self.actieve_sessie is not None and aangesloten:
+                # Telt vanaf nu (ook de energie sinds het aansluiten) als gast,
+                # of juist weer als eigen auto.
+                self.actieve_sessie.gast = gast
+            if gast:
+                _LOGGER.info(
+                    "Gastauto aan de laadpaal (%s)",
+                    "handmatig" if self.gast_handmatig else f"eigen auto meldt {verbinding}",
+                )
+                if self.gast_handmatig is None:
+                    self._meld(
+                        MELDING_GAST,
+                        "Er hangt een andere auto dan de eigen auto aan de laadpaal. "
+                        + (
+                            "Die laadt alleen op zon."
+                            if self.gast_laden is GastLaden.ZON
+                            else "Die laadt op vol vermogen (niet in de piekuren)."
+                        )
+                        + " Klopt dat niet? Zet Gastauto uit onder Instellingen in het paneel.",
+                        in_ha=False,
+                    )
+            else:
+                _LOGGER.info("Geen gastauto (meer) aan de laadpaal")
+                self._meld_weg(MELDING_GAST)
+                if aangesloten:
+                    # Toch de eigen auto: haal zo snel mogelijk een echte meting.
+                    await self._async_ververs_auto(
+                        CONF_AUTO_LAADSTAND, CONF_AUTO_LAATST_BIJGEWERKT
+                    )
+        return gast
 
     async def _async_aansturen(self, strategie: Strategie) -> None:
         gewenst = gewenste_instellingen(strategie, self._max_stroom)

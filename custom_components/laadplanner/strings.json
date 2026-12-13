@@ -112,6 +112,7 @@
         "name": "Strategy",
         "state": {
           "nu_maximaal": "Charge now at maximum",
+          "gast": "Guest car",
           "boost": "Boost",
           "doel": "Target",
           "voorverwarmen": "Preconditioning",
@@ -192,6 +193,18 @@
       },
       "boost": {
         "name": "Boost"
+      },
+      "gast": {
+        "name": "Guest car"
+      }
+    },
+    "select": {
+      "gast_laden": {
+        "name": "Guest car charging",
+        "state": {
+          "maximaal": "At full power",
+          "zon": "Solar only"
+        }
       }
     }
   },

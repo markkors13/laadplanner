@@ -33,6 +33,7 @@ HERSTEL_PAUZE = timedelta(minutes=15)
 NETLADEN: frozenset[Strategie] = frozenset(
     {
         Strategie.NU_MAXIMAAL,
+        Strategie.GAST,
         Strategie.BOOST,
         Strategie.DOEL,
         Strategie.VOORVERWARMEN,

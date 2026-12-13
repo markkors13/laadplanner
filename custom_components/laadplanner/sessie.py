@@ -152,10 +152,17 @@ class ActieveSessie:
     # Zelfde, voor alles (zon + net): wat het van het net gekost had.
     kwh_geprijsd: float = 0.0
     kosten_alles_net_eur: float = 0.0
+    # Een gastauto: geen laadstand van de eigen auto, apart gemarkeerd.
+    gast: bool = False
 
     @property
     def kwh_totaal(self) -> float:
         return self.kwh_zon + self.kwh_net
+
+    @property
+    def gast_kwh(self) -> float:
+        """Energie volgens de laadpaalteller als dit een gastsessie is, anders 0."""
+        return (self.peblar_kwh or 0.0) if self.gast else 0.0
 
     @property
     def vermogen(self) -> tuple[float, float]:
@@ -256,6 +263,7 @@ class ActieveSessie:
             "kosten_net_eur": self.kosten_net_eur,
             "kwh_geprijsd": self.kwh_geprijsd,
             "kosten_alles_net_eur": self.kosten_alles_net_eur,
+            "gast": self.gast,
         }
 
     @classmethod
@@ -290,6 +298,7 @@ class ActieveSessie:
                 kosten_net_eur=float(data.get("kosten_net_eur", 0.0)),
                 kwh_geprijsd=float(data.get("kwh_geprijsd", 0.0)),
                 kosten_alles_net_eur=float(data.get("kosten_alles_net_eur", 0.0)),
+                gast=bool(data.get("gast", False)),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -322,6 +331,8 @@ class Sessierecord:
     splitsing_onvolledig: bool = False
     # Deel van de kWh dat met de actuele (dynamische) prijs is afgerekend.
     dynamisch_pct: float | None = None
+    # Een gastauto laadde; de laadstanden zijn dan onbekend.
+    gast: bool = False
 
     @property
     def kwh_totaal(self) -> float:
@@ -372,6 +383,7 @@ class Sessierecord:
             "dynamisch_pct": None
             if self.dynamisch_pct is None
             else round(self.dynamisch_pct, 1),
+            "gast": self.gast,
         }
 
     def samenvatting(self) -> dict[str, Any]:
@@ -411,6 +423,7 @@ class Sessierecord:
                 peblar_kwh=data.get("peblar_kwh"),
                 splitsing_onvolledig=bool(data.get("splitsing_onvolledig", False)),
                 dynamisch_pct=data.get("dynamisch_pct"),
+                gast=bool(data.get("gast", False)),
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -428,7 +441,8 @@ def maak_record(
 
     Elke kWh (net en zon) met een bekende actuele prijs kost die prijs. De
     rest kost het vaste tarief van de startdag: net het nettarief, zon de
-    terugleververgoeding min de terugleverkosten.
+    terugleververgoeding min de terugleverkosten. Een gastsessie heeft geen
+    laadstanden: die van de eigen auto zeggen niets over de gast.
     """
     tarief = tarief_op(tarieven, sessie.start.astimezone(tijdzone).date())
     kwh_net_vast = max(sessie.kwh_net - sessie.kwh_net_geprijsd, 0.0)
@@ -461,13 +475,16 @@ def maak_record(
         kosten_eur=kosten,
         tarief_net=tarief_net,
         tarief_zon=tarief_zon,
-        laadstand_begin=sessie.laadstand_begin,
-        laadstand_eind=laadstand_eind,
-        laadstand_eind_op=None if laadstand_eind is None else laadstand_eind_tijd,
+        laadstand_begin=None if sessie.gast else sessie.laadstand_begin,
+        laadstand_eind=None if sessie.gast else laadstand_eind,
+        laadstand_eind_op=None
+        if sessie.gast or laadstand_eind is None
+        else laadstand_eind_tijd,
         ere_eur=sessie.ere_eur,
         peblar_kwh=sessie.peblar_kwh,
         splitsing_onvolledig=sessie.p1_ontbrak,
         dynamisch_pct=dynamisch_pct,
+        gast=sessie.gast,
     )
 
 
@@ -495,9 +512,10 @@ def werk_eindstand_bij(
 
     De auto meldt zijn laadstand vaak pas kort na het stoppen of loskoppelen.
     Een melding telt als ze nieuwer is dan de bewaarde eindstand, niet van
-    vóór de sessie is en uiterlijk kort na het loskoppelen is gedaan.
+    vóór de sessie is en uiterlijk kort na het loskoppelen is gedaan. Nooit
+    bij een gastsessie: dan meldt de eigen auto, niet de geladen auto.
     """
-    if laadstand is None or tijd is None:
+    if record.gast or laadstand is None or tijd is None:
         return None
     moment = _utc(tijd)
     if moment < _utc(record.start) or moment > _utc(record.einde) + EINDSTAND_NA_LOSKOPPELEN:
@@ -599,6 +617,7 @@ CSV_KOLOMMEN = (
     "splitsing_onvolledig",
     "tarief_net",
     "dynamisch_pct",
+    "gast",
 )
 
 

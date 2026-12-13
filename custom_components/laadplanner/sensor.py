@@ -45,6 +45,7 @@ def _strategie_attributen(data: LaadplannerData) -> dict[str, Any]:
         "regeling_actief": data.regeling_actief,
         "laadpaal_status": data.laadpaal_status,
         "auto_aangesloten": data.auto_aangesloten,
+        "gast": data.gast,
     }
 
 
@@ -339,6 +340,6 @@ class LopendeSessieSensor(LaadplannerSensor):
             "start", "einde", "kwh_zon", "kwh_net", "kosten_eur", "tarief_net", "tarief_zon",
             "laadstand_begin", "laadstand_eind", "laadstand_eind_op", "ere_eur", "peblar_kwh",
             "splitsing_onvolledig", "kwh_totaal", "pct_zon", "bijgeladen_pct", "besparing_eur",
-            "afwijking_pct", "controle_afwijking", "dynamisch_pct",
+            "afwijking_pct", "controle_afwijking", "dynamisch_pct", "gast",
         }
     )

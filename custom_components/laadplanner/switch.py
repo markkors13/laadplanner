@@ -1,4 +1,4 @@
-"""Schakelaars: hoofdschakelaar, Nu maximaal laden en boost."""
+"""Schakelaars: hoofdschakelaar, Nu maximaal laden, boost en gastauto."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ async def async_setup_entry(
             RegelingActiefSwitch(coordinator),
             NuMaximaalSwitch(coordinator),
             BoostSwitch(coordinator),
+            GastSwitch(coordinator),
         ]
     )
 
@@ -109,3 +110,36 @@ class BoostSwitch(LaadplannerEntity, RestoreEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_zet_boost(False)
 
+
+
+class GastSwitch(LaadplannerEntity, SwitchEntity):
+    """Gastauto aan de laadpaal: automatisch herkend, of handmatig gekozen.
+
+    Met een auto aan de laadpaal toont de schakelaar of het een gast is en zet
+    hij dat vast tot het loskoppelen. Zonder auto zet aanzetten de volgende
+    auto als gast vast.
+    """
+
+    _domein = "switch"
+
+    _attr_icon = "mdi:account-car"
+
+    def __init__(self, coordinator: LaadplannerCoordinator) -> None:
+        super().__init__(coordinator, "gast")
+
+    @property
+    def is_on(self) -> bool:
+        if self.coordinator.aangesloten_sinds is None:
+            return bool(self.coordinator.gast_handmatig)
+        return self.coordinator.gast
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        handmatig = self.coordinator.gast_handmatig
+        return {"keuze": "automatisch" if handmatig is None else "handmatig"}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_gast(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_zet_gast(False)

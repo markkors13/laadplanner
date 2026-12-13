@@ -148,6 +148,7 @@ MELDING_MODBUS = f"{DOMAIN}_modbus_actief"
 MELDING_ONHAALBAAR = f"{DOMAIN}_doel_onhaalbaar"
 MELDING_AFWIJKING = f"{DOMAIN}_instelling_afwijkend"
 MELDING_BOOST = f"{DOMAIN}_boost_klaar"
+MELDING_GAST = f"{DOMAIN}_gastauto"
 
 # Soorten pushmeldingen: id -> (naam, uitleg).
 MELDING_SOORTEN = {
@@ -155,6 +156,7 @@ MELDING_SOORTEN = {
     "onhaalbaar": ("Doel niet haalbaar", "Het laaddoel wordt niet gehaald; de auto laadt op vol vermogen."),
     "afwijking": ("Laadpaal volgt plan niet", "De Peblar wijkt af van het plan en terugzetten lukt niet."),
     "onbereikbaar": ("Laadpaal onbereikbaar", "De Peblar is langer dan 5 minuten niet bereikbaar."),
+    "gast": ("Gastauto herkend", "Er hangt een andere auto dan de eigen auto aan de laadpaal."),
 }
 # Bij welke soort elke melding hoort.
 MELDING_SOORT = {
@@ -162,6 +164,7 @@ MELDING_SOORT = {
     MELDING_ONHAALBAAR: "onhaalbaar",
     MELDING_AFWIJKING: "afwijking",
     MELDING_ONBEREIKBAAR: "onbereikbaar",
+    MELDING_GAST: "gast",
 }
 
 OPSLAG_SLEUTEL = DOMAIN

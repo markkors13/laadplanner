@@ -13,6 +13,8 @@ const E = {
   regeling: "switch.laadplanner_laadregeling_actief",
   numax: "switch.laadplanner_nu_maximaal",
   boost: "switch.laadplanner_boost",
+  gast: "switch.laadplanner_gast",
+  gastLaden: "select.laadplanner_gast_laden",
   boostDoel: "number.laadplanner_boost_laadstand",
   soc: "sensor.laadplanner_geschatte_laadstand",
   vertrek: "sensor.laadplanner_volgend_vertrek",
@@ -35,6 +37,7 @@ const NIEUW_DOEL = { dagen: [0, 1, 2, 3, 4], tijd: "07:30", laadstand: 80, actie
 
 const STRATEGIEEN = {
   nu_maximaal: ["Nu maximaal", "var(--lp-net)"],
+  gast: ["Gastauto", "var(--lp-net)"],
   boost: ["Boost", "var(--lp-net)"],
   doel: ["Doel", "var(--lp-net)"],
   voorverwarmen: ["Voorverwarmen", "var(--lp-net)"],
@@ -422,6 +425,11 @@ class LaadplannerPanel extends HTMLElement {
       case "eenmalig-voorverwarmen":
         this._eenmaligVoorverwarmen(waarde, doel.dataset.aan !== "ja");
         break;
+      case "gast-laden":
+        if (this._waarde(E.gastLaden) !== waarde) {
+          this._dienst("select", "select_option", { entity_id: E.gastLaden, option: waarde }, E.gastLaden);
+        }
+        break;
       case "piek-aan":
         this._piekBewaren({ aan: !this._piekuren().aan });
         break;
@@ -772,6 +780,7 @@ class LaadplannerPanel extends HTMLElement {
     const numax = this._aan(E.numax);
     const boost = this._aan(E.boost);
     const boostDoel = getal(this._waarde(E.boostDoel)) ?? 80;
+    const gast = strat?.attributes?.gast === true;
 
     // Gelijk aan de laatste meting (los, of niets bijgeladen): dan is het geen schatting.
     const isMeting =
@@ -820,7 +829,7 @@ class LaadplannerPanel extends HTMLElement {
       </div>
 
       <section class="raster">
-        ${this._tegel("Kabel", kabel ? "Aangesloten" : "Los", paal ? this._paalStatus(paal) : "")}
+        ${this._tegel("Kabel", kabel ? (gast ? "Gastauto" : "Aangesloten") : "Los", paal ? this._paalStatus(paal) : "")}
         ${this._tegel("Laadstatus auto", laadstatus ? esc(laadstatus) : "–", "")}
         ${this._tegel("Laden op zon", `${fmt(zonW / 1000, 1)} kW`, "", "var(--lp-zon)")}
         ${this._tegel("Laden van het net", `${fmt(netW / 1000, 1)} kW`, "", "var(--lp-net)")}
@@ -1327,7 +1336,7 @@ class LaadplannerPanel extends HTMLElement {
         : "–";
     return `<li>
       <div class="rij">
-        <div class="rij-titel">${this._dagTijd(s.start)}${huidig ? ' <span class="chip goed">huidige sessie</span>' : ""}</div>
+        <div class="rij-titel">${this._dagTijd(s.start)}${huidig ? ' <span class="chip goed">huidige sessie</span>' : ""}${s.gast ? ' <span class="chip">gastauto</span>' : ""}</div>
         <div class="middel">${fmt(totaal, 1)} kWh</div>
       </div>
       <div class="splits dun"><span style="width:${pz}%;background:var(--lp-zon)"></span><span style="width:${100 - pz}%;background:var(--lp-net)"></span></div>
@@ -1469,6 +1478,47 @@ class LaadplannerPanel extends HTMLElement {
 
   // -- Instellingen ---------------------------------------------------------
 
+  // Gastauto: de schakelaar (herkend of zelf gekozen, tot het loskoppelen)
+  // en hoe een gast laadt. Laadstand, doelen en boost gaan over de eigen auto.
+  _gastInstelling() {
+    const schakelaar = this._st(E.gast);
+    if (!schakelaar || !this._st(E.gastLaden)) return "";
+    const strat = this._st(E.strategie)?.attributes || {};
+    const kabel = strat.auto_aangesloten === true;
+    const gast = strat.gast === true;
+    const aan = this._aan(E.gast);
+    const handmatig = schakelaar.attributes?.keuze === "handmatig";
+    const zon = this._waarde(E.gastLaden) === "zon";
+    let sub;
+    if (kabel && gast) {
+      sub = `${handmatig ? "Zelf gekozen" : "Herkend: je eigen auto meldt dat hij niet aangesloten is"}. Is het toch je eigen auto? Zet dit dan uit.`;
+    } else if (kabel) {
+      sub = handmatig
+        ? "Zelf gekozen: de auto aan de laadpaal is je eigen auto."
+        : "De auto aan de laadpaal is je eigen auto. Is het een gast die niet vanzelf herkend wordt? Zet dit dan aan.";
+    } else if (aan) {
+      sub = "De volgende auto die aansluit is een gast.";
+    } else {
+      sub = "Geen auto aan de laadpaal. Aanzetten maakt de volgende auto een gast.";
+    }
+    const bezig = this._bezig.has(E.gastLaden) ? "disabled" : "";
+    return `<section class="kaart${kabel && gast ? " gastkaart" : ""}">
+        <div class="schakelrij">
+          <div>
+            <div class="rij-titel">Gastauto aan de laadpaal</div>
+            <div class="sub">${sub}</div>
+          </div>
+          <button class="schakelaar ${aan ? "aan" : ""}" role="switch" aria-checked="${aan}" aria-label="Gastauto aan de laadpaal" data-actie="schakel" data-waarde="${E.gast}" ${this._bezig.has(E.gast) ? "disabled" : ""}><span></span></button>
+        </div>
+        <div class="rij-titel gastkop">Gastauto laadt</div>
+        <div class="segment gastkeuze" role="radiogroup" aria-label="Gastauto laadt">
+          <button class="${zon ? "" : "actief"}" data-actie="gast-laden" data-waarde="maximaal" role="radio" aria-checked="${!zon}" ${bezig}>Vol vermogen</button>
+          <button class="${zon ? "actief" : ""}" data-actie="gast-laden" data-waarde="zon" role="radio" aria-checked="${zon}" ${bezig}>Alleen zon</button>
+        </div>
+        <p class="sub">Een gast wordt vanzelf herkend als je eigen auto na het aansluiten 5 minuten blijft melden dat hij niet aangesloten is; de schakelaar geldt tot het loskoppelen. Wil je niet wachten, druk dan op Maximaal laden. Vol vermogen laadt in de piekuren alleen op zon; Maximaal laden gaat altijd voor. Wat een gast laadt, telt niet mee in de laadstand van je eigen auto.</p>
+      </section>`;
+  }
+
   _instellingen() {
     const d = this._data;
     const regeling = this._aan(E.regeling);
@@ -1521,6 +1571,9 @@ class LaadplannerPanel extends HTMLElement {
       ${this._piekKaarten()}
 
       ${this._meldingenKaart()}
+
+      <h2 class="tussenkop">Gastauto</h2>
+      ${this._gastInstelling()}
 
       <h2 class="tussenkop">Auto en tarief</h2>
       <section class="kaart">
@@ -1621,6 +1674,9 @@ const CSS = `
     box-shadow: var(--ha-card-box-shadow, none);
   }
   .kaart.waarschuwing { border-color: var(--warning-color, #e6a100); }
+  .kaart.gastkaart { border-color: var(--lp-net); }
+  .segment.gastkeuze { margin: 8px 0 4px; }
+  .rij-titel.gastkop { margin-top: 14px; }
   .label { font-size: 12px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 6px; }
   .sub { font-size: 13px; color: var(--secondary-text-color); margin: 4px 0 0; line-height: 1.4; }
   .groot { font-size: 28px; font-weight: 500; line-height: 1.15; margin: 2px 0 8px; }

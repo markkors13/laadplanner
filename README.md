@@ -1,7 +1,8 @@
 # Laadplanner
 
 Home Assistant custom integratie die het laden van één auto (Polestar 2) op één
-laadpunt (Peblar Business) plant. Vervangt EVCC. De Peblar volgt het
+laadpunt (Peblar Business) plant. Vervangt EVCC. Een gastauto aan de
+laadpaal wordt herkend en apart behandeld (zie Gastauto). De Peblar volgt het
 zonne-overschot en wisselt zelf tussen 1 en 3 fasen; de Laadplanner kiest per
 moment alleen de modus.
 
@@ -14,17 +15,49 @@ Peblar aangestuurd.
 | --- | --- | --- | --- |
 | – | Onbekend | Laadpaal niet bereikbaar | niets schrijven; melding na 5 min |
 | 1 | Nu maximaal | Schakelaar aan; gaat uit bij loskoppelen | `default`, max. stroom |
-| 2 | Boost | Schakelaar aan; gaat uit zodra de laadstand het boostdoel haalt (begrensd op de laadlimiet van de auto) of bij loskoppelen | `default`, max. stroom |
-| 3 | Doel | Doel anders niet op tijd haalbaar; in de piekuren alleen als de tijd buiten de piek tekortschiet | `default`, max. stroom |
-| 4 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min, 5–120 min), als voorverwarmen voor dat doel aan staat | `default`, vast 6 A (± 4,1 kW op 3 fasen), nooit boven de max. stroom |
-| 5 | Netblok | Netblok-schedule aan, buiten de piekuren, én het doel heeft nog energie nodig | `default`, max. stroom |
-| 6 | Goedkoopste uren | Dynamische prijzen aan, auto aangesloten en nu in een van de goedkoopste uren voor het doel (die liggen buiten de piek) | `default`, max. stroom |
-| 7 | Piek | Auto aangesloten en binnen de piekuren: geen netladen | `custom_solar`, net-doel 0 W, max. stroom |
-| 8 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
+| 2 | Gastauto | Een gastauto aan de laadpaal (zie Gastauto); doelen en boost tellen dan niet. In de piekuren Piek, met "alleen zon" Zon | `default`, max. stroom |
+| 3 | Boost | Schakelaar aan; gaat uit zodra de laadstand het boostdoel haalt (begrensd op de laadlimiet van de auto) of bij loskoppelen | `default`, max. stroom |
+| 4 | Doel | Doel anders niet op tijd haalbaar; in de piekuren alleen als de tijd buiten de piek tekortschiet | `default`, max. stroom |
+| 5 | Voorverwarmen | Binnen het venster vóór vertrek (standaard 30 min, 5–120 min), als voorverwarmen voor dat doel aan staat | `default`, vast 6 A (± 4,1 kW op 3 fasen), nooit boven de max. stroom |
+| 6 | Netblok | Netblok-schedule aan, buiten de piekuren, én het doel heeft nog energie nodig | `default`, max. stroom |
+| 7 | Goedkoopste uren | Dynamische prijzen aan, auto aangesloten en nu in een van de goedkoopste uren voor het doel (die liggen buiten de piek) | `default`, max. stroom |
+| 8 | Piek | Auto aangesloten en binnen de piekuren: geen netladen | `custom_solar`, net-doel 0 W, max. stroom |
+| 9 | Zon | Alle andere gevallen | `custom_solar`, net-doel 0 W, max. stroom |
 
 Een gekozen strategie blijft minimaal 5 min staan (hysterese); Nu maximaal,
-Boost en Onbekend wisselen direct. Nu maximaal en Boost sluiten elkaar uit:
+Gastauto, Boost en Onbekend wisselen direct. Nu maximaal en Boost sluiten elkaar uit:
 de ene aanzetten zet de andere uit.
+
+### Gastauto
+
+De Peblar weet niet welke auto er aan hangt. Meldt de Peblar een auto en de
+eigen auto (`auto_verbinding`, bij de Polestar `Disconnected`) 5 minuten na
+het aansluiten nog steeds dat hij niet aangesloten is, dan is het een gast.
+De Polestar-cloud volgt de laadpaal normaal binnen een minuut; voordat het een
+gast wordt, ververst de Laadplanner die sensor na 1 en na 4 minuten. Een
+onbekende status (`unavailable`) verandert niets aan wat het was.
+
+- Wordt een gast herkend, dan telt de hele sessie als gast, ook de minuten
+  vóór het herkennen. Wil je niet wachten: Maximaal laden.
+- De schakelaar Gastauto staat in het paneel onder Instellingen
+  (`switch.laadplanner_gast`) en geldt tot het loskoppelen. Is het toch de
+  eigen auto, zet hem dan uit. Wordt een gast niet herkend (de eigen auto
+  meldt elders `Connected`), zet hem dan aan. Zonder auto aan de laadpaal
+  maakt aanzetten de volgende auto een gast.
+- Een gast laadt op vol vermogen (in de piekuren alleen op zon) of alleen op
+  zon: `select.laadplanner_gast_laden`, op dezelfde plek in het paneel.
+  Nu maximaal gaat voor.
+- Wat een gast laadt, telt niet mee in de schatting van de eigen auto: de
+  schatting rekent met de laadpaalteller min alle gast-kWh. Zonder dat zou
+  de eigen auto na een gast te hoog geschat worden, als hij aansluit zonder
+  nieuwe meting.
+- Tijdens een gast: geen rendement leren, de Polestar niet verversen, geen
+  melding "doel niet haalbaar", en boost stopt niet op de laadstand van de
+  eigen auto.
+- De sessie krijgt het label gastauto (kolom `gast` in de export) en geen
+  laadstanden; kWh en kosten tellen gewoon mee in de totalen.
+- Pushmelding "Gastauto herkend" bij automatisch herkennen (in te stellen per
+  telefoon, zoals de andere meldingen).
 
 ### Doelen en planning
 
@@ -166,7 +199,8 @@ niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
 - **Sessies**: totalen deze maand en dit jaar, een staafgrafiek per maand
   (kWh zon/net of netto kosten: zon + net − verwachte ERE) en de sessielijst; exporteren als CSV downloadt het bestand
   direct (ook op de telefoon).
-- **Instellingen**: doelen, voorverwarmen, gebruikte waarden (capaciteit,
+- **Instellingen**: doelen, voorverwarmen, piekuren, meldingen, de
+  schakelaar Gastauto met hoe een gast laadt, gebruikte waarden (capaciteit,
   vermogen, rendement, tarief), rendement resetten, een link naar de opties
   en helemaal onderaan de hoofdschakelaar. Uitschakelen vraagt om
   bevestiging, zodat hij niet per ongeluk uitgaat tijdens het scrollen.
@@ -187,6 +221,8 @@ ongeacht de taal van Home Assistant.
 | `switch.laadplanner_nu_maximaal` | Override tot loskoppelen |
 | `switch.laadplanner_boost` | Vol vermogen tot het boostdoel, daarna terug naar het plan |
 | `number.laadplanner_boost_laadstand` | Boostdoel in % (standaard 80) |
+| `switch.laadplanner_gast` | Gastauto aan de laadpaal: herkend of handmatig, tot loskoppelen |
+| `select.laadplanner_gast_laden` | Hoe een gast laadt: `maximaal` of `zon` |
 | `sensor.laadplanner_strategie` | Strategie, met `reden` en `sinds` |
 | `number.laadplanner_voorverwarmen` | Venster vóór vertrek (min, 5–120); uitzetten per doel in het paneel |
 | `sensor.laadplanner_volgend_vertrek` | Eerstvolgende doel, met `dagen` en `doel_id` bij een terugkerend doel |

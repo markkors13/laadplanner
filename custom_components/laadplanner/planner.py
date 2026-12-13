@@ -5,16 +5,19 @@ unit-testbaar is. De eerste regel die geldt wint:
 
 1. Onbekend      laadpaal niet bereikbaar (niets aansturen)
 2. Nu maximaal   schakelaar aan
-3. Boost         schakelaar aan, tot het boostdoel gehaald is
-4. Doel          doel anders niet op tijd haalbaar (in piekuren alleen als
+3. Gast          een gastauto aan de laadpaal: vol vermogen (of alleen zon,
+                 als dat zo ingesteld is), in piekuren alleen zon. Doelen en
+                 boost gelden voor de eigen auto en tellen dan niet.
+4. Boost         schakelaar aan, tot het boostdoel gehaald is
+5. Doel          doel anders niet op tijd haalbaar (in piekuren alleen als
                  de tijd buiten de piek niet meer genoeg is)
-5. Voorverwarmen binnen het venster vóór vertrek, als het doel dat wil
-6. Netblok       binnen een netblok (niet in piekuren), en alleen als het
+6. Voorverwarmen binnen het venster vóór vertrek, als het doel dat wil
+7. Netblok       binnen een netblok (niet in piekuren), en alleen als het
                  doel energie nodig heeft
-7. Goedkoop      met dynamische prijzen: binnen de goedkoopste uren die samen
+8. Goedkoop      met dynamische prijzen: binnen de goedkoopste uren die samen
                  genoeg laadtijd geven voor het doel
-8. Piek          in piekuren met de auto aangesloten: alleen zon
-9. Zon           alle andere gevallen
+9. Piek          in piekuren met de auto aangesloten: alleen zon
+10. Zon          alle andere gevallen
 
 Piekuren tellen niet mee als laadtijd: de laatste starttijd van het netladen
 schuift zo ver naar voren als nodig om om de piek heen te laden.
@@ -49,6 +52,7 @@ class Strategie(StrEnum):
     """Laadstrategie. De waarde is de state van de strategie-sensor."""
 
     NU_MAXIMAAL = "nu_maximaal"
+    GAST = "gast"
     BOOST = "boost"
     DOEL = "doel"
     VOORVERWARMEN = "voorverwarmen"
@@ -59,10 +63,10 @@ class Strategie(StrEnum):
     ONBEKEND = "onbekend"
 
 
-# Strategieën die de gebruiker zelf aan- of uitzet. Een wissel van of naar
-# zo'n strategie gaat direct, zonder hysterese.
+# Strategieën die de gebruiker zelf aan- of uitzet (de gastschakelaar ook).
+# Een wissel van of naar zo'n strategie gaat direct, zonder hysterese.
 HANDMATIGE_STRATEGIEEN: frozenset[Strategie] = frozenset(
-    {Strategie.NU_MAXIMAAL, Strategie.BOOST}
+    {Strategie.NU_MAXIMAAL, Strategie.GAST, Strategie.BOOST}
 )
 
 # Laadstanden die minder dan dit onder het doel liggen gelden als gehaald.
@@ -91,6 +95,11 @@ class PlannerInput:
     piek: tuple[Blok, ...] = ()
     # Dynamische stroomprijzen (UTC, op volgorde); leeg = niet op prijs plannen.
     prijzen: tuple[Prijs, ...] = ()
+    # Een gastauto aan de laadpaal; laadstand, laadlimiet en vertrek horen
+    # dan bij de eigen auto, die niet aangesloten is.
+    gast: bool = False
+    # Een gast laadt alleen op zon in plaats van op vol vermogen.
+    gast_alleen_zon: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +362,18 @@ def _kandidaat(
             return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan"
         return Strategie.NU_MAXIMAAL, "Nu maximaal laden staat aan; wacht op de auto"
 
+    nu = _utc(invoer.nu)
+    piek_tot = piek_einde(nu, invoer.piek)
+    if invoer.gast and invoer.auto_aangesloten:
+        if piek_tot is not None:
+            return (
+                Strategie.PIEK,
+                f"Gastauto; piekuren tot {_klok(piek_tot, invoer.nu, nu)}: alleen zon",
+            )
+        if invoer.gast_alleen_zon:
+            return Strategie.ZON, "Gastauto: laden op zon"
+        return Strategie.GAST, "Gastauto: laden op vol vermogen"
+
     if invoer.boost_tot is not None:
         plafond = boost_plafond(invoer.boost_tot, invoer.laadlimiet)
         if not invoer.auto_aangesloten:
@@ -361,8 +382,6 @@ def _kandidaat(
             return Strategie.BOOST, f"Boost tot {plafond:.0f}%; laadstand onbekend"
         return Strategie.BOOST, f"Boost tot {plafond:.0f}%: nu {invoer.laadstand:.0f}%"
 
-    nu = _utc(invoer.nu)
-    piek_tot = piek_einde(nu, invoer.piek)
     if doelplan is not None:
         vertrek = doelplan.vertrek
         doel = f"{vertrek.laadstand}% om {_klok(vertrek.tijd, vertrek.tijd, nu)}"
