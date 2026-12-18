@@ -172,6 +172,14 @@ class LaadplannerPanel extends HTMLElement {
       this._herladen = false;
       this._laad();
     }
+    // Sessie begonnen of afgesloten: maandtotalen en lijst meteen ophalen,
+    // anders valt een net afgesloten sessie tot de volgende verversing weg.
+    const lopendStart = hass.states[E.lopend]?.attributes?.start || null;
+    if (lopendStart !== this._lopendStart) {
+      const vorige = this._lopendStart;
+      this._lopendStart = lopendStart;
+      if (vorige !== undefined) this._laad();
+    }
     const sleutel = this._stateSleutel();
     if (sleutel !== this._sleutel) {
       this._sleutel = sleutel;
@@ -1353,8 +1361,33 @@ class LaadplannerPanel extends HTMLElement {
     </li>`;
   }
 
-  _maandGrafiek(breedte) {
+  // Maandtotalen van de server (afgesloten sessies) plus de lopende sessie,
+  // live uit de sensor: die kosten zijn al gemaakt. Zo klopt de lopende maand
+  // met de tegel "Deze maand", die de lopende sessie ook meetelt.
+  _maandenMetLopend() {
     const maanden = this._data?.maanden || [];
+    const l = this._st(E.lopend);
+    const a = l && l.state !== "unknown" && l.state !== "unavailable" ? l.attributes : null;
+    if (!a?.start) return maanden;
+    const start = new Date(a.start);
+    const sleutel = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}`;
+    return maanden.map((x) =>
+      x.maand !== sleutel
+        ? x
+        : {
+            ...x,
+            kwh_zon: x.kwh_zon + (getal(a.kwh_zon) || 0),
+            kwh_net: x.kwh_net + (getal(a.kwh_net) || 0),
+            kosten_eur: x.kosten_eur + (getal(a.kosten_eur) || 0),
+            besparing_eur: x.besparing_eur + (getal(a.besparing_eur) || 0),
+            ere_eur: (x.ere_eur || 0) + (getal(a.ere_eur) || 0),
+            aantal: x.aantal + 1,
+          },
+    );
+  }
+
+  _maandGrafiek(breedte) {
+    const maanden = this._maandenMetLopend();
     if (!maanden.length) return "";
     const W = Math.max(280, Math.round(breedte));
     const H = 150;
