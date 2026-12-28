@@ -59,18 +59,18 @@ function huis(d){const st=d?'#74392f':'#a9513f',sv=d?'#642f27':'#964434',pl=d?'#
  +R(362,526,380,114,st)+steen(362,526,380,114)+R(362,622,380,18,pl)
  +P('M411 640V562Q480 520 550 562V640Z',wit)+rep(5,i=>L(`M413 ${568+i*15}H548`,d?'#a4a7ad':'#d9dbd8',2))
  +R(586,538,70,102,wit)+R(591,544,11,90,gl)+R(640,544,11,90,gl)+R(606,544,30,92,d?'#dcdee0':'#ffffff')+[552,580,608].map(y=>R(610,y,9,20,gl)+R(623,y,9,20,gl)).join('')+`<circle cx="621" cy="566" r="9" fill="none" stroke="${d?'#6d5a3a':'#8a6b3c'}" stroke-width="5"></circle>`
- +`<clipPath id="gdak"><path d="M508 302H728L668 522H338Z"></path></clipPath>`+P('M508 302H728L668 522H338Z',dak)+`<g clip-path="url(#gdak)">${rep(13,i=>L(`M330 ${318+i*16}H740`,dl,2.4))}</g>`+L('M508 302L338 522',dl,7)+L('M508 302H728',dl,7)
+ +`<clipPath id="gdak"><path d="M508 302H728L668 522H338Z"></path></clipPath>`+P('M508 302H728L668 522H338Z',dak)+`<g clip-path="url(#gdak)">${rep(13,i=>L(`M330 ${318+i*16}H740`,dl,2.4))}</g>`+L('M508 302L338 522',dl,7)+L('M508 302H714',dl,7)
  // linkerwang van de dakkapel
  +P('M530 402L508 420L530 464Z',dk)
  +R(528,398,84,66,wit)+raam(543,412,54,40,2,0)+P('M506 386H630V402H506Z',wit)+R(506,402,124,4,'#000',0,'opacity=".25"')
- // voorgevel met puntdak
- +P('M940 188L742 506V640H1086V506Z',st)+`<clipPath id="gev"><path d="M940 188L742 506V640H1086V506Z"></path></clipPath><g clip-path="url(#gev)">${steen(740,190,350,450)}</g>`+R(742,622,344,18,pl)
- +`<clipPath id="hdak"><path d="M940 168L728 302L652 516L742 504Z"></path></clipPath>`+P('M940 168L728 302L652 516L742 504Z',dk)+`<g clip-path="url(#hdak)">${rep(15,i=>{const t=(i+1)/16;return L(`M${940-198*t} ${168+336*t}L319 560`,dl,2.2)})}</g>`+L('M940 170L728 303',dl,7)+R(708,402,9,40,d?'#15191e':'#33393f',2)
- +L('M940 172L1106 516',dk,16)+L('M940 188L746 502',wit,15)+L('M940 188L1090 512',wit,15)
+ // voorgevel met puntdak: symmetrisch om x = 916, de ramen dus ook
+ +P('M916 188L742 506V640H1086V506Z',st)+`<clipPath id="gev"><path d="M916 188L742 506V640H1086V506Z"></path></clipPath><g clip-path="url(#gev)">${steen(740,190,350,450)}</g>`+R(742,622,344,18,pl)
+ +`<clipPath id="hdak"><path d="M916 168L712 302L652 516L742 504Z"></path></clipPath>`+P('M916 168L712 302L652 516L742 504Z',dk)+`<g clip-path="url(#hdak)">${rep(15,i=>{const t=(i+1)/16;return L(`M${916-174*t} ${168+336*t}L319 560`,dl,2.2)})}</g>`+L('M916 170L712 303',dl,7)+R(708,402,9,40,d?'#15191e':'#33393f',2)
+ +L('M916 172L1102 508',dk,16)+L('M916 188L746 502',wit,15)+L('M916 188L1086 502',wit,15)
  +P('M664 526L742 514V640H664Z','#000','opacity=".16"')
- +R(336,518,320,15,wit)+P('M650 512L772 500V514L650 528Z',wit)+R(1058,508,50,14,wit)
+ +R(336,518,320,15,wit)+P('M650 512L772 500V514L650 528Z',wit)+R(1056,502,50,14,wit)
  +R(398,533,6,107,d?'#7b838b':'#a9b1b7')+R(728,514,6,126,d?'#7b838b':'#a9b1b7')
- +raam(917,284,12,50,1,0)+raam(836,402,62,54)+raam(948,410,52,50)+raam(992,542,32,74,1)
+ +raam(910,284,12,50,1,0)+raam(840,402,58,54)+raam(934,402,58,54)+raam(992,540,32,74,1)
  +R(786,530,154,98,wit)+raam(800,540,128,74,4,.24)+R(768,516,200,15,wit)+R(768,531,200,4,'#000',0,'opacity=".25"')
  +R(1040,528,52,112,gr,14)+[540,560,582,604].map((y,i)=>C(1050+(i%2)*28,y,14,d?'#2f5a48':'#6b9a5c')).join('')
 }}
