@@ -8,7 +8,8 @@
 
 // Vanaf dit netaandeel bij laden op zon: melding "aangevuld uit het net".
 // Zelfde ?v= als dit bestand, zodat een update ook de achtergrond ververst.
-const ACHTERGROND = import(`./achtergrond.js${new URL(import.meta.url).search}`);
+// De hash in ?v= gaat alleen over dit bestand: hoog a= op als achtergrond.js wijzigt.
+const ACHTERGROND = import(`./achtergrond.js${new URL(import.meta.url).search || "?"}&a=2`);
 
 const NETSTEUN_W = 100;
 const E = {

@@ -55,16 +55,19 @@ function huis(d){const st=d?'#74392f':'#a9513f',sv=d?'#642f27':'#964434',pl=d?'#
  const lei=(x)=>R(x-5,480,10,160,tak,3)+[486,508,530].map((y,i)=>L(`M${x-58+i*4} ${y-3}Q${x} ${y+5} ${x+58-i*4} ${y-3}`,tak,5)).join('')+rep(9,i=>L(`M${x-48+i*12} ${486}v-${9+seed(i+2,9)}`,tak,2.4));
  const kaal=(x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})">${L('M0 0C-2 -50 3 -90 0 -150',tak,7)}${L('M0 -60C-18 -84 -32 -98 -42 -126M1 -78C18 -98 30 -110 40 -140M0 -104C-12 -122 -18 -140 -22 -166M0 -112C10 -130 14 -146 18 -170',tak,3.4)}${L('M-28 -100C-40 -106 -50 -108 -60 -120M24 -112C38 -118 48 -122 56 -134M-36 -114L-34 -138M34 -126L30 -150M0 -150L-6 -178M0 -150L8 -176',tak,1.8)}</g>`;
  return {kaal,haag,gr,svg:""
- // garagevleugel
+ // garagevleugel: gevel, nok en goot recht van voren; het hoofddak loopt naar verdwijnpunt (319, 560)
  +R(362,526,380,114,st)+steen(362,526,380,114)+R(362,622,380,18,pl)
  +P('M411 640V562Q480 520 550 562V640Z',wit)+rep(5,i=>L(`M413 ${568+i*15}H548`,d?'#a4a7ad':'#d9dbd8',2))
  +R(586,538,70,102,wit)+R(591,544,11,90,gl)+R(640,544,11,90,gl)+R(606,544,30,92,d?'#dcdee0':'#ffffff')+[552,580,608].map(y=>R(610,y,9,20,gl)+R(623,y,9,20,gl)).join('')+`<circle cx="621" cy="566" r="9" fill="none" stroke="${d?'#6d5a3a':'#8a6b3c'}" stroke-width="5"></circle>`
- +P('M522 282L742 306L668 522H338Z',dak)+rep(13,i=>{const y=298+i*17,t=(y-282)/240;return L(`M${522-184*t+3} ${y}H${Math.min(735,742-74*t)}`,dl,2.4)})+L('M522 282L338 522',dl,7)+L('M522 282L738 305',dl,7)
+ +`<clipPath id="gdak"><path d="M508 302H728L668 522H338Z"></path></clipPath>`+P('M508 302H728L668 522H338Z',dak)+`<g clip-path="url(#gdak)">${rep(13,i=>L(`M330 ${318+i*16}H740`,dl,2.4))}</g>`+L('M508 302L338 522',dl,7)+L('M508 302H728',dl,7)
+ // linkerwang van de dakkapel
+ +P('M530 402L508 420L530 464Z',dk)
  +R(528,398,84,66,wit)+raam(543,412,54,40,2,0)+P('M506 386H630V402H506Z',wit)+R(506,402,124,4,'#000',0,'opacity=".25"')
  // voorgevel met puntdak
  +P('M940 188L742 506V640H1086V506Z',st)+`<clipPath id="gev"><path d="M940 188L742 506V640H1086V506Z"></path></clipPath><g clip-path="url(#gev)">${steen(740,190,350,450)}</g>`+R(742,622,344,18,pl)
- +P('M940 168L728 302L652 516L742 504Z',dk)+rep(11,i=>{const t=(i+1)/12;return L(`M${728-76*t} ${302+214*t}L${940-198*t} ${168+336*t}`,dl,2.2)})+L('M940 170L728 303',dl,7)+R(708,402,9,40,d?'#15191e':'#33393f',2)
+ +`<clipPath id="hdak"><path d="M940 168L728 302L652 516L742 504Z"></path></clipPath>`+P('M940 168L728 302L652 516L742 504Z',dk)+`<g clip-path="url(#hdak)">${rep(15,i=>{const t=(i+1)/16;return L(`M${940-198*t} ${168+336*t}L319 560`,dl,2.2)})}</g>`+L('M940 170L728 303',dl,7)+R(708,402,9,40,d?'#15191e':'#33393f',2)
  +L('M940 172L1106 516',dk,16)+L('M940 188L746 502',wit,15)+L('M940 188L1090 512',wit,15)
+ +P('M664 526L742 514V640H664Z','#000','opacity=".16"')
  +R(336,518,320,15,wit)+P('M650 512L772 500V514L650 528Z',wit)+R(1058,508,50,14,wit)
  +R(398,533,6,107,d?'#7b838b':'#a9b1b7')+R(728,514,6,126,d?'#7b838b':'#a9b1b7')
  +raam(917,284,12,50,1,0)+raam(836,402,62,54)+raam(948,410,52,50)+raam(992,542,32,74,1)
