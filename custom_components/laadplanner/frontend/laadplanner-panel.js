@@ -7,10 +7,6 @@
  */
 
 // Vanaf dit netaandeel bij laden op zon: melding "aangevuld uit het net".
-// Zelfde ?v= als dit bestand, zodat een update ook de achtergrond ververst.
-// De hash in ?v= gaat alleen over dit bestand: hoog a= op als achtergrond.js wijzigt.
-const ACHTERGROND = import(`./achtergrond.js${new URL(import.meta.url).search || "?"}&a=3`);
-
 const NETSTEUN_W = 100;
 const E = {
   strategie: "sensor.laadplanner_strategie",
@@ -71,8 +67,34 @@ const getal = (waarde) => {
 const fmt = (waarde, decimalen = 0) => {
   const n = getal(waarde);
   if (n === null) return "–";
-  return n.toLocaleString("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
+  const tekst = n.toLocaleString("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
+  // Afgerond op nul: geen minteken ("-0,0").
+  return /^-[0,]+$/.test(tekst) ? tekst.slice(1) : tekst;
 };
+
+// Y-as van een grafiek: ronde stappen vanaf 0, een getal bij elke rasterlijn en
+// de eenheid erboven. In elk paneel hetzelfde.
+const asStap = (bereik, lijnen = 4) => {
+  const macht = 10 ** Math.floor(Math.log10(bereik / lijnen));
+  return [1, 2, 5, 10].map((f) => f * macht).find((s) => bereik / s <= lijnen + 1e-9);
+};
+const asSchaal = (max) => {
+  const stap = asStap(max);
+  const aantal = Math.max(1, Math.ceil(max / stap - 1e-9));
+  return { stap, aantal, boven: aantal * stap };
+};
+const asTekst = (v, stap) => fmt(v, Math.max(0, -Math.floor(Math.log10(stap) + 1e-9)));
+const yAs = ({ stap, aantal }, y, W, m, eenheid) => {
+  const delen = [];
+  for (let i = 0; i <= aantal; i++) {
+    const yy = y(i * stap);
+    delen.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" class="${i ? "raster-lijn" : "nul-lijn"}"/>`);
+    delen.push(`<text x="${m.l - 5}" y="${yy + 4}" class="as as-l">${asTekst(i * stap, stap)}</text>`);
+  }
+  delen.push(`<text x="${m.l - 5}" y="${m.t - 10}" class="as as-l">${eenheid}</text>`);
+  return delen.join("");
+};
+
 // Werk `oud` bij naar `nieuw` zonder bestaande elementen te vervangen: alleen
 // teksten, attributen en ontbrekende/overtollige kinderen. Een element dat
 // tijdens een scrollgebaar (touchpad) verdwijnt, breekt dat gebaar af.
@@ -164,7 +186,6 @@ class LaadplannerPanel extends HTMLElement {
   set hass(hass) {
     const eerste = !this._hass;
     this._hass = hass;
-    this._achtergrond?.zetDonker(Boolean(hass.themes?.darkMode));
     if (this._menu) {
       this._menu.hass = hass;
     }
@@ -242,10 +263,6 @@ class LaadplannerPanel extends HTMLElement {
     this._main = root.querySelector("main");
     this._scroll = root.querySelector(".scroll");
     this._tabs = root.querySelector(".tabs");
-    ACHTERGROND.then(({ Achtergrond }) => {
-      this._achtergrond = new Achtergrond(this);
-      this._achtergrond.zetDonker(Boolean(this._hass.themes?.darkMode));
-    }).catch((fout) => console.warn("Achtergrond niet geladen", fout));
     if (customElements.get("ha-menu-button")) {
       this._menu = document.createElement("ha-menu-button");
       this._menu.hass = this._hass;
@@ -254,6 +271,8 @@ class LaadplannerPanel extends HTMLElement {
       root.querySelector(".menu").appendChild(this._menu);
     }
     root.addEventListener("click", (ev) => this._klik(ev));
+    // Zonder luisteraar op touchstart toont Safari (iOS) geen :active.
+    root.addEventListener("touchstart", () => {}, { passive: true });
     root.addEventListener("pointermove", (ev) => this._tip(ev));
     root.addEventListener("pointerdown", (ev) => this._tip(ev));
     root.addEventListener("pointerout", (ev) => {
@@ -1038,25 +1057,29 @@ class LaadplannerPanel extends HTMLElement {
     if (!d || !d.verloop?.length) return '<p class="sub">Nog geen laadstand bekend.</p>';
     const W = Math.max(280, Math.round(breedte));
     const H = W < 500 ? 200 : 240;
-    const m = { l: 34, r: 34, t: 14, b: 26 };
+    const m = { l: 36, r: 36, t: 20, b: 26 };
     const t0 = Date.parse(d.nu);
     const t1 = Date.parse(d.grafiek_tot);
     const x = (iso) => m.l + ((Date.parse(iso) - t0) / (t1 - t0)) * (W - m.l - m.r);
     const xt = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
     const binnen = (t) => Math.max(m.l, Math.min(W - m.r, t));
     const maxKw = Math.max(2, ...d.zon.map((z) => z.pv), ...d.verloop.map((p) => p.zon + p.net));
-    const kwSchaal = Math.ceil(maxKw);
+    // Vier stappen, zodat beide assen dezelfde rasterlijnen delen.
+    const kwStap = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5].find((s) => maxKw / s <= 4) || Math.ceil(maxKw / 4);
+    const kwSchaal = 4 * kwStap;
     const ySoc = (v) => m.t + (1 - v / 100) * (H - m.t - m.b);
     const yKw = (k) => m.t + (1 - k / kwSchaal) * (H - m.t - m.b);
     const delen = [];
 
-    // Raster: 0, 50, 100 %.
-    for (const v of [0, 50, 100]) {
-      delen.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${ySoc(v)}" y2="${ySoc(v)}" class="raster-lijn"/>`);
-      delen.push(`<text x="${m.l - 6}" y="${ySoc(v) + 4}" class="as as-l">${v}%</text>`);
+    // Links de laadstand, rechts het vermogen.
+    for (let i = 0; i <= 4; i++) {
+      const yy = ySoc(25 * i);
+      delen.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" class="${i ? "raster-lijn" : "nul-lijn"}"/>`);
+      delen.push(`<text x="${m.l - 5}" y="${yy + 4}" class="as as-l">${25 * i}</text>`);
+      delen.push(`<text x="${W - m.r + 5}" y="${yy + 4}" class="as">${fmt(kwStap * i, kwStap % 1 ? 1 : 0)}</text>`);
     }
-    delen.push(`<text x="${W - m.r + 6}" y="${yKw(kwSchaal) + 4}" class="as">${kwSchaal} kW</text>`);
-    delen.push(`<text x="${W - m.r + 6}" y="${yKw(0) + 4}" class="as">0</text>`);
+    delen.push(`<text x="${m.l - 5}" y="${m.t - 10}" class="as as-l">%</text>`);
+    delen.push(`<text x="${W - m.r + 5}" y="${m.t - 10}" class="as">kW</text>`);
 
     // Piekuren: grijze banden, daarin laadt de auto liever niet van het net.
     for (const blok of d.piek || []) {
@@ -1402,18 +1425,16 @@ class LaadplannerPanel extends HTMLElement {
     const maanden = this._maandenMetLopend();
     if (!maanden.length) return "";
     const W = Math.max(280, Math.round(breedte));
-    const H = 150;
-    const m = { l: 8, r: 8, t: 18, b: 22 };
+    const H = 170;
+    const m = { l: 36, r: 8, t: 20, b: 22 };
     const kosten = this._maandMaat === "kosten";
     // Netto kosten: zon + net min de verwachte ERE-opbrengst.
     const netto = (x) => (x.kosten_eur || 0) - (x.ere_eur || 0);
-    const max = kosten
-      ? Math.max(1, ...maanden.map((x) => netto(x)))
-      : Math.max(1, ...maanden.map((x) => x.kwh_zon + x.kwh_net));
+    const as = asSchaal(Math.max(1, ...maanden.map((x) => (kosten ? netto(x) : x.kwh_zon + x.kwh_net))));
     const kolom = (W - m.l - m.r) / maanden.length;
     const balk = Math.max(6, kolom * 0.62);
-    const hoogte = (k) => (k / max) * (H - m.t - m.b);
-    const delen = [];
+    const hoogte = (k) => (k / as.boven) * (H - m.t - m.b);
+    const delen = [yAs(as, (k) => H - m.b - hoogte(k), W, m, kosten ? "€" : "kWh")];
     maanden.forEach((mnd, i) => {
       const xx = m.l + i * kolom + (kolom - balk) / 2;
       const basis = H - m.b;
@@ -1667,6 +1688,9 @@ const CSS = `
     --lp-piek: #9e9e9e;
     --lp-prijs: #8e6bbf;
     --lp-groen: var(--success-color, #2fb46e);
+    /* Donkerder groen: witte tekst erop haalt een contrast van 4,5:1. */
+    --lp-groen-vol: color-mix(in srgb, var(--lp-groen) 78%, #000);
+    --lp-link: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color));
     --lp-doel: #f57c00;
     --lp-rand: var(--divider-color, rgba(127,127,127,.25));
     --lp-kaart: var(--card-background-color, var(--ha-card-background, #fff));
@@ -1682,8 +1706,10 @@ const CSS = `
     color: var(--primary-text-color);
     font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif);
     -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
   }
   * { box-sizing: border-box; }
+  button:active:not(:disabled) { opacity: .6; }
   .kop {
     flex: none;
     display: flex; align-items: center; gap: 4px;
@@ -1708,11 +1734,12 @@ const CSS = `
     background: var(--lp-kaart); color: var(--primary-text-color);
     font: inherit; font-size: 14px; cursor: pointer; padding: 0 6px;
   }
-  .tabs button.actief { background: var(--lp-groen); border-color: var(--lp-groen); color: #fff; font-weight: 500; }
+  .tabs button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: #fff; font-weight: 500; }
   main {
     max-width: 960px; margin: 0 auto;
     padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
     display: grid; gap: 12px;
+    grid-template-columns: minmax(0, 1fr);
   }
   h2 { font-size: 16px; font-weight: 500; margin: 0 0 8px; }
   .tussenkop { margin: 12px 4px 0; color: var(--secondary-text-color); font-size: 14px; text-transform: uppercase; letter-spacing: .04em; }
@@ -1750,7 +1777,7 @@ const CSS = `
     display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px;
     background: color-mix(in srgb, var(--secondary-text-color) 15%, transparent); color: var(--secondary-text-color);
   }
-  .chip.goed { background: color-mix(in srgb, var(--lp-groen) 18%, transparent); color: var(--lp-groen); }
+  .chip.goed { background: color-mix(in srgb, var(--lp-groen) 18%, transparent); color: color-mix(in srgb, var(--lp-groen) 60%, var(--primary-text-color)); }
   .chip.waarschuwing { background: color-mix(in srgb, var(--warning-color, #e6a100) 20%, transparent); color: var(--warning-color, #b07800); }
   .stip { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
@@ -1778,9 +1805,9 @@ const CSS = `
     border: 2px solid var(--lp-net); background: var(--lp-kaart); color: var(--primary-text-color);
     font: inherit; text-align: left; cursor: pointer;
   }
-  .knop-groot.aan { background: var(--lp-net); color: #fff; }
+  .knop-groot.aan { background: color-mix(in srgb, var(--lp-net) 78%, #000); color: #fff; }
   .knop-groot.aan .knop-sub, .knop-groot.niet-nodig .knop-sub { color: rgba(255,255,255,.85); }
-  .knop-groot.niet-nodig { background: var(--lp-doel); border-color: var(--lp-doel); color: #fff; transition: background .2s; }
+  .knop-groot.niet-nodig { background: color-mix(in srgb, var(--lp-doel) 66%, #000); border-color: color-mix(in srgb, var(--lp-doel) 66%, #000); color: #fff; transition: background .2s; }
   .knop-duo { display: grid; grid-template-columns: 1fr; gap: 12px; }
   @media (min-width: 600px) { .knop-duo { grid-template-columns: 1fr 1fr; } }
   .knop-titel { font-size: 18px; font-weight: 500; }
@@ -1788,13 +1815,13 @@ const CSS = `
   .knop, .knop-groot, .schakelaar, .icoon, .segment button, .link { -webkit-tap-highlight-color: transparent; }
   .knop {
     min-height: 44px; padding: 0 18px; border-radius: 22px; border: none;
-    background: var(--lp-groen); color: #fff; font: inherit; font-weight: 500; cursor: pointer;
+    background: var(--lp-groen-vol); color: #fff; font: inherit; font-weight: 500; cursor: pointer;
   }
   .knop.klein { min-height: 36px; padding: 0 14px; font-size: 14px; }
-  .knop.licht { background: transparent; color: var(--lp-groen); border: 1px solid var(--lp-groen); }
+  .knop.licht { background: transparent; color: color-mix(in srgb, var(--lp-groen) 60%, var(--primary-text-color)); border: 1px solid var(--lp-groen); }
   .knop:disabled, .knop-groot:disabled, .schakelaar:disabled { opacity: .5; cursor: default; }
   .knoppen { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .link { background: none; border: none; color: var(--primary-color); font: inherit; text-decoration: underline; cursor: pointer; }
+  .link { background: none; border: none; color: var(--lp-link); font: inherit; text-decoration: underline; cursor: pointer; }
   .icoon {
     min-width: 44px; min-height: 44px; border: none; border-radius: 22px; background: transparent;
     color: var(--secondary-text-color); font-size: 18px; cursor: pointer;
@@ -1852,6 +1879,7 @@ const CSS = `
   .tip-vlak { position: absolute; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--secondary-text-color) 18%, transparent); }
   .grafiek svg { display: block; }
   .raster-lijn { stroke: var(--lp-rand); stroke-width: 1; }
+  .nul-lijn { stroke: var(--secondary-text-color); stroke-width: 1; opacity: .6; }
   .as { font-size: 11px; fill: var(--secondary-text-color); }
   .as-l { text-anchor: end; }
   .as-m { text-anchor: middle; }
@@ -1861,7 +1889,7 @@ const CSS = `
     font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 12px; cursor: pointer;
     border: 1px solid var(--divider-color, rgba(127,127,127,.3)); background: none; color: var(--secondary-text-color);
   }
-  .chipknop.aan { border-color: var(--lp-net); color: var(--lp-net); background: color-mix(in srgb, var(--lp-net) 12%, transparent); }
+  .chipknop.aan { border-color: var(--lp-net); color: color-mix(in srgb, var(--lp-net) 60%, var(--primary-text-color)); background: color-mix(in srgb, var(--lp-net) 12%, transparent); }
   .lijst li .chipknop { margin-left: auto; margin-right: 8px; }
   .zon-totaal { fill: var(--lp-zon); opacity: .25; }
   .zon-auto { fill: var(--lp-zon); opacity: .8; }
@@ -1913,14 +1941,14 @@ const CSS = `
   output { color: var(--primary-text-color); font-weight: 500; }
   .segment { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--lp-rand); border-radius: 22px; overflow: hidden; }
   .segment button { min-height: 40px; border: none; background: transparent; color: var(--primary-text-color); font: inherit; cursor: pointer; }
-  .segment button.actief { background: var(--lp-groen); color: #fff; }
+  .segment button.actief { background: var(--lp-groen-vol); color: #fff; }
   .dagen { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
   .dagen button {
     min-height: 40px; padding: 0; border-radius: 20px; border: 1px solid var(--lp-rand);
     background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  .dagen button.actief { background: var(--lp-groen); border-color: var(--lp-groen); color: #fff; }
+  .dagen button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: #fff; }
   .dagen button:disabled { opacity: .5; }
 
   .gegevens { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
