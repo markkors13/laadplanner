@@ -1689,7 +1689,8 @@ const CSS = `
     --lp-prijs: #8e6bbf;
     --lp-groen: var(--success-color, #2fb46e);
     /* Donkerder groen: witte tekst erop haalt een contrast van 4,5:1. */
-    --lp-groen-vol: color-mix(in srgb, var(--lp-groen) 78%, #000);
+    --lp-groen-vol: var(--paneel-knop-kleur, color-mix(in srgb, var(--lp-groen) 78%, #000));
+    --lp-op-groen: var(--paneel-knop-tekst, #fff);
     --lp-link: color-mix(in srgb, var(--primary-color) 60%, var(--primary-text-color));
     --lp-doel: #f57c00;
     --lp-rand: var(--divider-color, rgba(127,127,127,.25));
@@ -1734,7 +1735,7 @@ const CSS = `
     background: var(--lp-kaart); color: var(--primary-text-color);
     font: inherit; font-size: 14px; cursor: pointer; padding: 0 6px;
   }
-  .tabs button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: #fff; font-weight: 500; }
+  .tabs button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: var(--lp-op-groen); font-weight: 500; }
   main {
     max-width: 960px; margin: 0 auto;
     padding: 12px 12px calc(24px + env(safe-area-inset-bottom));
@@ -1815,7 +1816,7 @@ const CSS = `
   .knop, .knop-groot, .schakelaar, .icoon, .segment button, .link { -webkit-tap-highlight-color: transparent; }
   .knop {
     min-height: 44px; padding: 0 18px; border-radius: 22px; border: none;
-    background: var(--lp-groen-vol); color: #fff; font: inherit; font-weight: 500; cursor: pointer;
+    background: var(--lp-groen-vol); color: var(--lp-op-groen); font: inherit; font-weight: 500; cursor: pointer;
   }
   .knop.klein { min-height: 36px; padding: 0 14px; font-size: 14px; }
   .knop.licht { background: transparent; color: color-mix(in srgb, var(--lp-groen) 60%, var(--primary-text-color)); border: 1px solid var(--lp-groen); }
@@ -1941,14 +1942,14 @@ const CSS = `
   output { color: var(--primary-text-color); font-weight: 500; }
   .segment { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--lp-rand); border-radius: 22px; overflow: hidden; }
   .segment button { min-height: 40px; border: none; background: transparent; color: var(--primary-text-color); font: inherit; cursor: pointer; }
-  .segment button.actief { background: var(--lp-groen-vol); color: #fff; }
+  .segment button.actief { background: var(--lp-groen-vol); color: var(--lp-op-groen); }
   .dagen { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
   .dagen button {
     min-height: 40px; padding: 0; border-radius: 20px; border: 1px solid var(--lp-rand);
     background: transparent; color: var(--primary-text-color); font: inherit; font-size: 14px; cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  .dagen button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: #fff; }
+  .dagen button.actief { background: var(--lp-groen-vol); border-color: var(--lp-groen-vol); color: var(--lp-op-groen); }
   .dagen button:disabled { opacity: .5; }
 
   .gegevens { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
