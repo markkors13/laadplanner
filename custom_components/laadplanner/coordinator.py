@@ -145,6 +145,7 @@ from .schatting import (
 )
 from .piek import STANDAARD_PIEKUREN, Blok, PiekInstelling, blokken_uit_instellingen
 from .prijzen import Prijs, lees_prijzen, prijzen_naar_opslag
+from .configuratie import CONFIGURATIE, Contract, lees_contract
 from .zonprognose import Periode, lees_perioden
 from .sessie import (
     MAX_GAT,
@@ -447,7 +448,14 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         return float(self._optie(CONF_RENDEMENT_PCT, STANDAARD_RENDEMENT_PCT)) / 100
 
     @property
+    def contract(self) -> Contract | None:
+        """Stroomcontract uit Configuratie; None = de eigen opties gelden."""
+        return lees_contract(self.hass.data.get(CONFIGURATIE), dt_util.now().date())
+
+    @property
     def tarieven(self) -> list[Tarief]:
+        if (contract := self.contract) is not None and contract.tarieven:
+            return list(contract.tarieven)
         tarieven = [
             tarief
             for item in self._optie(CONF_TARIEVEN, [])
@@ -505,10 +513,16 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
     @property
     def dynamisch_einde(self) -> datetime | None:
         """Begin van het vaste contract (lokale middernacht); None = geen einde."""
-        try:
-            dag = date.fromisoformat(str(self._optie(CONF_DYNAMISCH_TOT, STANDAARD_DYNAMISCH_TOT)))
-        except ValueError:
-            return None
+        if (contract := self.contract) is not None:
+            if (dag := contract.dynamisch_tot) is None:
+                return None
+        else:
+            try:
+                dag = date.fromisoformat(
+                    str(self._optie(CONF_DYNAMISCH_TOT, STANDAARD_DYNAMISCH_TOT))
+                )
+            except ValueError:
+                return None
         return datetime.combine(dag, time(0), tzinfo=dt_util.get_default_time_zone())
 
     @property
@@ -517,6 +531,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         kosten de actuele prijs. Na de einddatum geldt het vaste contract."""
         if not self._optie(CONF_PRIJZEN_ACTIEF, True):
             return False
+        if (contract := self.contract) is not None:
+            return contract.dynamisch
         einde = self.dynamisch_einde
         return einde is None or dt_util.now() < einde
 

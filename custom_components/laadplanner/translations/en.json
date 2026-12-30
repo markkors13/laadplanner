@@ -60,7 +60,7 @@
       },
       "tarief": {
         "title": "Tariff",
-        "description": "Prices per kWh from a start date. A session uses the tariff of the day it started; closed sessions never change. An existing start date is overwritten.\n\nCurrent tariffs:\n{tarieven}",
+        "description": "An electricity rate in Configuratie takes precedence over these. Prices per kWh from a start date. A session uses the tariff of the day it started; closed sessions never change. An existing start date is overwritten.\n\nCurrent tariffs:\n{tarieven}",
         "data": {
           "ingang": "Start date",
           "net": "Grid electricity",

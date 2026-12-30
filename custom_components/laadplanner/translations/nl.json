@@ -60,7 +60,7 @@
       },
       "tarief": {
         "title": "Tarief",
-        "description": "Tarieven per kWh vanaf een ingangsdatum. Een sessie krijgt het tarief van de dag waarop ze begon; afgesloten sessies veranderen niet meer. Een bestaande ingangsdatum wordt overschreven.\n\nHuidige tarieven:\n{tarieven}",
+        "description": "Staat er een stroomtarief in Configuratie, dan gaat dat voor. Tarieven per kWh vanaf een ingangsdatum. Een sessie krijgt het tarief van de dag waarop ze begon; afgesloten sessies veranderen niet meer. Een bestaande ingangsdatum wordt overschreven.\n\nHuidige tarieven:\n{tarieven}",
         "data": {
           "ingang": "Ingangsdatum",
           "net": "Stroom van het net",
@@ -78,7 +78,7 @@
         "description": "Met een dynamisch tarief laadt de auto voor een doel van het net in de goedkoopste uren tussen nu en vertrek (buiten de piekuren). Zolang de prijzen niet tot het vertrek bekend zijn, wacht de planner; de laatste starttijd blijft het vangnet, zodat het doel altijd gehaald wordt. Tot de einddatum wordt gesaldeerd: netstroom én zon in de auto kosten de actuele uurprijs, en verwachte zon maakt een uur niet goedkoper. Vanaf de einddatum gelden weer de vaste tarieven (Tarief), voor de planning en de kosten.",
         "data": {
           "prijzen_actief": "Dynamisch tarief gebruiken",
-          "dynamisch_tot": "Dynamisch tarief tot (vanaf deze dag het vaste contract)",
+          "dynamisch_tot": "Dynamisch tarief tot (vanaf deze dag het vaste contract; een tarief in Configuratie gaat voor)",
           "prijs_entiteit": "Prijssensor voor de planning (met het attribuut prices)",
           "kosten_prijs_entiteit": "Actuele all-in prijs voor de sessiekosten"
         },

@@ -85,7 +85,7 @@ class Tarief:
 
 
 STANDAARD_TARIEVEN: tuple[Tarief, ...] = (
-    Tarief(date(2027, 1, 1), net=0.26347, teruglever_vergoeding=0.07630, teruglever_kosten=0.03624),
+    Tarief(date(2027, 1, 1), net=0.26347, teruglever_vergoeding=0.06306, teruglever_kosten=0.03624),
 )
 
 

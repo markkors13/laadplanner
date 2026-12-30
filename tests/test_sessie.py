@@ -53,7 +53,7 @@ def test_splits_vermogen(laad, p1, verwacht) -> None:
 
 
 def test_zon_netto() -> None:
-    assert TARIEF.zon_netto == pytest.approx(0.04006)
+    assert TARIEF.zon_netto == pytest.approx(0.02682)
 
 
 def test_tarief_op_ingangsdatum() -> None:

@@ -160,8 +160,13 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
 - **Kosten** = kWh net × nettarief + kWh zon × (terugleververgoeding −
   terugleverkosten). Tarieven hebben een ingangsdatum (opties → Tarief); een
   sessie krijgt het tarief van haar startdag en verandert daarna niet meer.
-  Standaard vanaf 1-1-2027: net € 0,26347, vergoeding € 0,07630, kosten
-  € 0,03624 (zon netto € 0,04006).
+  Standaard vanaf 1-1-2027: net € 0,26347, vergoeding € 0,06306, kosten
+  € 0,03624 (zon netto € 0,02682).
+- **Configuratie**: staat er een stroomtarief in de integratie
+  [Configuratie](https://github.com/markkors13/configuratie), dan komen de vaste
+  tarieven, de terugleververgoeding en het einde van het dynamische tarief
+  daarvandaan. De opties Tarief en de einddatum hierboven gelden dan niet; is
+  Configuratie er niet, dan weer wel.
 - **Dynamisch tarief** (aan): elke cyclus krijgt het interval de actuele
   all-in prijs uit de kosten-prijssensor (standaard `sensor.totale_stroomprijs`,
   dezelfde als in het energiedashboard). Netstroom én zon (salderen) kosten

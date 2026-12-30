@@ -205,6 +205,7 @@ def paneel_data(coordinator: LaadplannerCoordinator) -> dict[str, Any]:
             **tarief.naar_dict(),
             "zon_netto": round(tarief.zon_netto, 5),
             "dynamisch": coordinator.dynamisch,
+            "configuratie": coordinator.contract is not None,
             "dynamisch_tot": _iso(coordinator.dynamisch_einde),
             "actueel": coordinator.actuele_prijs(),
         },

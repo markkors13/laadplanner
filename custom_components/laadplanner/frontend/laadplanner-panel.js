@@ -515,6 +515,9 @@ class LaadplannerPanel extends HTMLElement {
       case "opties":
         this._navigeer("/config/integrations/integration/laadplanner");
         break;
+      case "configuratie":
+        this._navigeer("/configuratie");
+        break;
       case "vernieuw":
         this._laad();
         break;
@@ -1660,13 +1663,14 @@ class LaadplannerPanel extends HTMLElement {
           <dt>Zon in de auto</dt><dd>${!t ? "–" : t.dynamisch ? "actuele uurprijs (salderen)" : `€ ${fmt(t.zon_netto, 5)}/kWh`}</dd>
           ${t?.dynamisch && t.dynamisch_tot
             ? `<dt>Dynamisch tot</dt><dd>${this._tijd(t.dynamisch_tot, { day: "numeric", month: "long", year: "numeric" })} <span class="sub">daarna € ${fmt(t.net, 5)} net, € ${fmt(t.zon_netto, 5)} zon</span></dd>`
-            : `<dt>Tarief geldig sinds</dt><dd>${t ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>`}
+            : `<dt>Tarief geldig sinds</dt><dd>${t && t.ingang > "1900" ? this._tijd(`${t.ingang}T12:00:00Z`, { day: "numeric", month: "long", year: "numeric" }) : "–"}</dd>`}
         </dl>
         <div class="knoppen">
           ${this._hass?.user?.is_admin ? '<button class="knop" data-actie="opties">Opties wijzigen</button>' : ""}
+          ${t?.configuratie && this._hass?.user?.is_admin ? '<button class="knop licht" data-actie="configuratie">Tarieven</button>' : ""}
           ${rendement?.attributes?.bron === "geleerd" ? '<button class="knop licht" data-actie="rendement-reset">Rendement resetten</button>' : ""}
         </div>
-        <p class="sub">Tarieven, accu, zonnevoorspelling en netblokken zijn te wijzigen in de opties van de integratie.</p>
+        <p class="sub">${t?.configuratie ? "De tarieven staan in Configuratie; accu" : "Tarieven, accu"}, zonnevoorspelling en netblokken zijn te wijzigen in de opties van de integratie.</p>
       </section>
 
       <h2 class="tussenkop">Laadregeling</h2>
