@@ -74,7 +74,6 @@ CONF_POLL_MIN = "poll_min"
 CONF_NETBLOK = "netblok"
 # Oude optie: één notify-dienst voor pushmeldingen ("" = geen push). Nu stel
 # je pushmeldingen per telefoon in op het tabblad Instellingen.
-CONF_MELDING_DIENST = "melding_dienst"
 # Lijst van tarieven met ingangsdatum (zie sessie.Tarief).
 CONF_TARIEVEN = "tarieven"
 # Zonnevoorspelling (fase 4).

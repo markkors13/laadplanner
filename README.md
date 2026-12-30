@@ -56,8 +56,8 @@ onbekende status (`unavailable`) verandert niets aan wat het was.
   eigen auto.
 - De sessie krijgt het label gastauto (kolom `gast` in de export) en geen
   laadstanden; kWh en kosten tellen gewoon mee in de totalen.
-- Pushmelding "Gastauto herkend" bij automatisch herkennen (in te stellen per
-  telefoon, zoals de andere meldingen).
+- Pushmelding "Gastauto herkend" bij automatisch herkennen (per telefoon
+  te kiezen, zoals de andere meldingen).
 
 ### Doelen en planning
 
@@ -208,11 +208,16 @@ niet-beheerders), gemaakt voor de telefoon. Vier tabbladen:
 - **Sessies**: totalen deze maand en dit jaar, een staafgrafiek per maand
   (kWh zon/net of netto kosten: zon + net − verwachte ERE) en de sessielijst; exporteren als CSV downloadt het bestand
   direct (ook op de telefoon).
-- **Instellingen**: doelen, voorverwarmen, piekuren, meldingen, de
+- **Instellingen**: doelen, voorverwarmen, piekuren, een link naar de meldingen, de
   schakelaar Gastauto met hoe een gast laadt, gebruikte waarden (capaciteit,
   vermogen, rendement, tarief), rendement resetten, een link naar de opties
   en helemaal onderaan de hoofdschakelaar. Uitschakelen vraagt om
   bevestiging, zodat hij niet per ongeluk uitgaat tijdens het scrollen.
+
+Welke telefoon welke melding krijgt, kies je in
+[Configuratie](https://github.com/markkors13/configuratie) (vanaf 0.2.0). Een melding
+die geen enkele telefoon krijgt, verschijnt in Home Assistant; zonder
+Configuratie geldt dat voor alle meldingen.
 
 Het paneel gebruikt de entiteiten hieronder en drie websocket-commando's:
 `laadplanner/data` (plan, verloop, zon, sessies, maandtotalen),

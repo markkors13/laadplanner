@@ -33,6 +33,7 @@ from .const import (
     FASE2_ENTITEITEN,
     FASE3_ENTITEITEN,
     FASE5_ENTITEITEN,
+    MELDING_SOORTEN,
     PANEEL_COMPONENT,
     PANEEL_STATISCH,
     PANEEL_URL,
@@ -44,6 +45,7 @@ from .const import (
 )
 from .coordinator import LaadplannerConfigEntry, LaadplannerCoordinator
 from .doelen import EenmaligDoel, afstand_naar_laadstand
+from .meldingen import meld_aan, meld_af
 from .websocket import async_registreer as async_registreer_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -187,6 +189,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaadplannerConfigEntry) 
     """Zet de integratie op vanuit een config entry."""
     coordinator = LaadplannerCoordinator(hass, entry)
     await coordinator.async_laad_opslag()
+    meld_aan(hass, DOMAIN, "Laadplanner", MELDING_SOORTEN, coordinator.meldingen)
+    entry.async_on_unload(lambda: meld_af(hass, DOMAIN))
     await coordinator.async_config_entry_first_refresh()
     coordinator.async_start_listeners()
     entry.runtime_data = coordinator

@@ -73,13 +73,11 @@ from .const import (
     DOMAIN,
     EVENT_SESSIE,
     EXPORT_BESTAND,
-    CONF_MELDING_DIENST,
     MELDING_AFWIJKING,
     MELDING_BOOST,
     MELDING_GAST,
     MELDING_MODBUS,
     MELDING_SOORT,
-    MELDING_SOORTEN,
     PANEEL_URL,
     MELDING_ONBEREIKBAAR,
     MELDING_ONHAALBAAR,
@@ -117,7 +115,7 @@ from .gast import (
     eigen_teller,
     is_gast,
 )
-from .meldingen import async_toestellen, ontvangers, opgeschoond, startinstellingen
+from .meldingen import ontvangers
 from .doelen import (
     EenmaligDoel,
     TerugkerendDoel,
@@ -172,9 +170,6 @@ WACHTTIJD_NA_SCHRIJVEN = timedelta(seconds=60)
 # Meldt de eigen auto na het aansluiten "niet aangesloten", dan wordt zijn
 # cloud op deze momenten ververst, voordat het een gast wordt (GAST_NA).
 GAST_VERVERS_NA = (timedelta(minutes=1), GAST_NA - timedelta(minutes=1))
-
-# Meldingsoorten die er waren voordat de opslag ze bijhield.
-MELDING_SOORTEN_VOOR_GAST = ("boost", "onhaalbaar", "afwijking", "onbereikbaar")
 
 ROL_NAAR_CONF: dict[Rol, str] = {
     Rol.MODUS: CONF_PEBLAR_MODUS,
@@ -279,8 +274,10 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         # Laatst gelezen prijzen (ook opgeslagen): reserve zolang de prijssensor
         # er niet is, bijvoorbeeld vlak na een herstart.
         self._bewaarde_prijzen: tuple[Prijs, ...] = ()
-        # Pushmeldingen per telefoon: {dienst: {"aan", "soorten"}}.
+        # Keuzes per telefoon van vóór Configuratie; die neemt ze één keer over.
+        # Ze blijven bewaard, zodat een oudere versie ze nog kent.
         self.meldingen: dict[str, dict[str, Any]] = {}
+        self._melding_soorten: list[str] = []
         # Piekuren (in het paneel ingesteld) en de blokken daaruit.
         self.piek_aan: bool = True
         self.piekuren: list[PiekInstelling] = list(STANDAARD_PIEKUREN)
@@ -354,29 +351,8 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             self.gast_laden = STANDAARD_GAST_LADEN
         self.gast_kwh = float(gast.get("kwh", 0.0))
         self._bewaarde_prijzen = lees_prijzen(data.get("prijzen"))
-        if "meldingen" in data:
-            self.meldingen = opgeschoond(data["meldingen"], MELDING_SOORTEN)
-            # Nieuwe soorten krijgt elke telefoon die meldingen aan heeft. Een
-            # opslag zonder lijst is van vóór de gastmelding.
-            gezien = data.get("melding_soorten", MELDING_SOORTEN_VOOR_GAST)
-            if nieuw := [soort for soort in MELDING_SOORTEN if soort not in gezien]:
-                for item in self.meldingen.values():
-                    if item["aan"]:
-                        item["soorten"] = [
-                            s for s in MELDING_SOORTEN if s in item["soorten"] or s in nieuw
-                        ]
-                self._bewaar()
-        else:
-            # Eerste keer: de telefoon uit de oude optie krijgt alle meldingen.
-            oud = self.config_entry.options.get(CONF_MELDING_DIENST)
-            start = (
-                {}
-                if oud == ""
-                else startinstellingen(self.hass, oud, MELDING_SOORTEN)
-            )
-            if start is not None:
-                self.meldingen = start
-                self._bewaar()
+        self.meldingen = data.get("meldingen") or {}
+        self._melding_soorten = data.get("melding_soorten") or []
 
     @callback
     def _opslag_data(self) -> dict[str, Any]:
@@ -406,7 +382,7 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
             if self.aangesloten_sinds is None
             else self.aangesloten_sinds.isoformat(),
             "meldingen": self.meldingen,
-            "melding_soorten": list(MELDING_SOORTEN),
+            "melding_soorten": self._melding_soorten,
             "gast": {
                 "handmatig": self.gast_handmatig,
                 "laden": self.gast_laden.value,
@@ -807,26 +783,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
 
     # -- meldingen ----------------------------------------------------------
 
-    async def async_meldingen(self) -> dict[str, Any]:
-        """Telefoons en soorten meldingen, voor het paneel."""
-        return {
-            "toestellen": await async_toestellen(self.hass, self.meldingen, list(MELDING_SOORTEN)),
-            "soorten": [
-                {"id": soort, "naam": naam, "uitleg": uitleg}
-                for soort, (naam, uitleg) in MELDING_SOORTEN.items()
-            ],
-        }
-
-    async def async_bewaar_melding(self, dienst: str, aan: bool, soorten: list[str]) -> None:
-        self.meldingen = {
-            **self.meldingen,
-            dienst: {"aan": aan, "soorten": [s for s in MELDING_SOORTEN if s in soorten]},
-        }
-        await self.async_bewaar_nu()
-
     def _meld(self, melding_id: str, tekst: str, *, in_ha: bool = True) -> None:
-        """Melding in HA en een pushmelding naar de telefoons die deze soort willen."""
-        if in_ha:
+        """Pushmelding naar de telefoons die deze soort willen, en een melding in HA.
+
+        Met `in_ha=False` alleen in HA als geen telefoon hem krijgt.
+        """
+        if in_ha or not self._ontvangers(melding_id):
             persistent_notification.async_create(
                 self.hass, tekst, title="Laadplanner", notification_id=melding_id
             )
@@ -850,11 +812,12 @@ class LaadplannerCoordinator(DataUpdateCoordinator[LaadplannerData]):
         persistent_notification.async_dismiss(self.hass, melding_id)
         self._push(melding_id, {"message": "clear_notification", "data": {"tag": melding_id}})
 
-    def _push(self, melding_id: str, data: dict[str, Any]) -> None:
+    def _ontvangers(self, melding_id: str) -> list[str]:
         soort = MELDING_SOORT.get(melding_id)
-        if soort is None:
-            return
-        for dienst in ontvangers(self.hass, self.meldingen, soort):
+        return [] if soort is None else ontvangers(self.hass, DOMAIN, soort)
+
+    def _push(self, melding_id: str, data: dict[str, Any]) -> None:
+        for dienst in self._ontvangers(melding_id):
             self.config_entry.async_create_background_task(
                 self.hass, self._async_verstuur(dienst, data), f"{DOMAIN}_push_{dienst}"
             )
