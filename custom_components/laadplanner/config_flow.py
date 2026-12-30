@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er, selector
 from homeassistant.util import dt as dt_util
 
+from .configuratie import CONFIGURATIE, Contract, lees_contract
 from .const import (
     CONF_AUTO_BEREIK,
     CONF_AUTO_BEREIK_VOL,
@@ -304,10 +305,18 @@ def _tarieven(opties: dict[str, Any]) -> list[Tarief]:
 class LaadplannerOptionsFlow(OptionsFlowWithReload):
     """Instellingen en tarieven die later kunnen veranderen."""
 
+    def _contract(self) -> Contract | None:
+        return lees_contract(self.hass.data.get(CONFIGURATIE), dt_util.now().date())
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["instellingen", "zon", "prijzen", "tarief"])
+        # Tarieven uit Configuratie gaan voor; dan heeft een eigen tarief geen effect.
+        contract = self._contract()
+        stappen = ["instellingen", "zon", "prijzen"]
+        if contract is None or not contract.tarieven:
+            stappen.append("tarief")
+        return self.async_show_menu(step_id="init", menu_options=stappen)
 
     async def async_step_instellingen(
         self, user_input: dict[str, Any] | None = None
@@ -375,17 +384,22 @@ class LaadplannerOptionsFlow(OptionsFlowWithReload):
             opties.update(
                 {
                     CONF_PRIJZEN_ACTIEF: bool(user_input[CONF_PRIJZEN_ACTIEF]),
-                    CONF_DYNAMISCH_TOT: str(user_input[CONF_DYNAMISCH_TOT]),
                     CONF_PRIJS_ENTITEIT: user_input[CONF_PRIJS_ENTITEIT],
                     CONF_KOSTEN_PRIJS_ENTITEIT: user_input[CONF_KOSTEN_PRIJS_ENTITEIT],
                 }
             )
+            if CONF_DYNAMISCH_TOT in user_input:
+                opties[CONF_DYNAMISCH_TOT] = str(user_input[CONF_DYNAMISCH_TOT])
             return self.async_create_entry(data=opties)
 
         huidig = {k: v for k, v in self.config_entry.options.items() if k in PRIJS_SLEUTELS}
+        schema = PRIJZEN_SCHEMA
+        if self._contract() is not None:
+            # Het einde volgt dan uit het vaste tarief in Configuratie.
+            schema = vol.Schema({k: v for k, v in schema.schema.items() if k != CONF_DYNAMISCH_TOT})
         return self.async_show_form(
             step_id="prijzen",
-            data_schema=self.add_suggested_values_to_schema(PRIJZEN_SCHEMA, huidig),
+            data_schema=self.add_suggested_values_to_schema(schema, huidig),
         )
 
     async def async_step_tarief(

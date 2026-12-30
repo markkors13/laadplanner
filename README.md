@@ -165,8 +165,8 @@ record in de opslag, plus het event `laadplanner_sessie` met alle velden.
 - **Configuratie**: staat er een stroomtarief in de integratie
   [Configuratie](https://github.com/markkors13/configuratie), dan komen de vaste
   tarieven, de terugleververgoeding en het einde van het dynamische tarief
-  daarvandaan. De opties Tarief en de einddatum hierboven gelden dan niet; is
-  Configuratie er niet, dan weer wel.
+  daarvandaan. De opties Tarief en de einddatum hierboven gelden dan niet en zijn
+  verborgen; is Configuratie er niet, dan weer wel.
 - **Dynamisch tarief** (aan): elke cyclus krijgt het interval de actuele
   all-in prijs uit de kosten-prijssensor (standaard `sensor.totale_stroomprijs`,
   dezelfde als in het energiedashboard). Netstroom én zon (salderen) kosten
